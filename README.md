@@ -14,6 +14,10 @@ Take a full snapshot of a Solana token's holders and show which wallets accumula
 
 > Research data only. **Not financial advice.** A wallet accumulating or distributing does not tell you where the price will go.
 
+## Built with Grok
+
+The author does not code. This tool was specified in plain language and built, reviewed and tested by Grok-based assistants, with tests, CI and privacy scans as gates (see [docs/BUILT_WITH_GROK.md](docs/BUILT_WITH_GROK.md)). At runtime, an optional Grok summary can be switched on with `XAI_API_KEY`, in Vietnamese (default) or English (`AI_LANG=en` or `--ai-lang en`).
+
 ## Why / What it does
 
 Raw holder lists are huge and noisy. Pools and vaults look like whales, and a truncated scan can make any wallet look "new". This tool is conservative about what it claims.
@@ -63,7 +67,7 @@ python holder_tracker.py --once
 
 To run on a schedule: `python holder_tracker.py --loop 3600` (minimum interval is 60 seconds). Results go to `holder_data/` (snapshots) and `wallet_exports/` (the report). `python holder_tracker.py --version` prints the program version; the same version also appears in the report header.
 
-Optional: set `XAI_API_KEY=` in `.env` for a Grok summary, or see the variables below for Gemini and Telegram.
+Optional: set `XAI_API_KEY=` in `.env` for a Grok summary (`python holder_tracker.py --once --ai-lang en` for an English summary; the default is Vietnamese), or see the variables below for Gemini and Telegram.
 
 ## How it works
 
@@ -83,6 +87,7 @@ Useful settings in `.env` (only `HELIUS_API_KEY` is required):
 |---|---|---|
 | `HELIUS_API_KEY` | (required) | Your Helius key. Never commit it. |
 | `AI_PROVIDER` | empty (auto-select) | Only `grok`, `gemini` or `none`. Leave it empty to auto-select: `grok` if `XAI_API_KEY` is set, else `gemini` if legacy `USE_GEMINI=1`, else `none`. Do not set it to `auto` — that is not a valid value and the tool will turn AI off. |
+| `AI_LANG` | `vi` | Language of the AI summary: `vi` (default) or `en`. The CLI flag `--ai-lang vi` or `--ai-lang en` overrides it. Only the instructions and the requested reply language change; the data sent is the same. |
 | `XAI_API_KEY` / `XAI_MODEL` | model `grok-4.7` | xAI key and model for Grok summaries ([console.x.ai](https://console.x.ai)). |
 | `GEMINI_API_KEY` / `GEMINI_MODEL` | — | Only if `AI_PROVIDER=gemini` (`pip install -r requirements-gemini.txt`). You must set the model name yourself. |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | empty = off | Optional Telegram delivery. |
@@ -94,7 +99,7 @@ Useful settings in `.env` (only `HELIUS_API_KEY` is required):
 
 A single-run lock file stops two processes from overwriting each other.
 
-## Built with Grok
+## How Grok is used
 
 This project was designed and built with Grok-powered AI coding agents. The author is not a programmer: they wrote the specifications, ran the tool, and reported problems; the agents wrote, reviewed, and tested the code.
 
@@ -120,7 +125,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-Every HTTP call is mocked: tests run offline and do not need a key. On this tree the suite reports **97 passed**.
+Every HTTP call is mocked: tests run offline and do not need a key. On this tree the suite reports **110 passed**.
 
 CI is [`.github/workflows/tests.yml`](.github/workflows/tests.yml): `ruff check .` and `pytest -q` on Python **3.10** and **3.12**.
 

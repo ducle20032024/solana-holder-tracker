@@ -14,6 +14,10 @@ Chụp toàn bộ danh sách holder của một token Solana, rồi chỉ ra ví
 
 > Chỉ để tham khảo. **Không phải lời khuyên đầu tư.** Một ví đang gom hay đang xả không cho biết giá sẽ đi đâu.
 
+## Xây dựng cùng Grok
+
+Tác giả không biết lập trình. Công cụ này được mô tả bằng lời thường rồi do các trợ lý dùng Grok viết, rà soát và kiểm thử, với test, CI và quét riêng tư làm cổng chặn (xem [docs/BUILT_WITH_GROK.md](docs/BUILT_WITH_GROK.md), bằng tiếng Anh). Khi chạy, có thể bật bản tóm tắt Grok tuỳ chọn bằng `XAI_API_KEY`, bằng tiếng Việt (mặc định) hoặc tiếng Anh (`AI_LANG=en` hoặc `--ai-lang en`).
+
 ## Vì sao / Công cụ làm gì
 
 Danh sách holder thô vừa dài vừa nhiễu. Pool và vault trông như "cá voi", còn một lần quét bị cắt có thể khiến ví nào cũng giống "ví mới". Công cụ này thận trọng với những gì nó kết luận.
@@ -63,7 +67,7 @@ python holder_tracker.py --once
 
 Chạy lặp: `python holder_tracker.py --loop 3600` (khoảng cách tối thiểu là 60 giây). Kết quả nằm ở `holder_data/` (ảnh chụp) và `wallet_exports/` (báo cáo). `python holder_tracker.py --version` in ra số phiên bản; cùng số đó cũng hiện ở đầu báo cáo.
 
-Tuỳ chọn: đặt `XAI_API_KEY=` trong `.env` để có bản tóm tắt Grok; các biến bên dưới dùng cho Gemini và Telegram.
+Tuỳ chọn: đặt `XAI_API_KEY=` trong `.env` để có bản tóm tắt Grok (mặc định tiếng Việt; thêm `--ai-lang en` để nhận bản tiếng Anh); các biến bên dưới dùng cho Gemini và Telegram.
 
 ## Cách hoạt động
 
@@ -83,6 +87,7 @@ Các biến hữu ích trong `.env` (chỉ `HELIUS_API_KEY` là bắt buộc):
 |---|---|---|
 | `HELIUS_API_KEY` | (bắt buộc) | Khóa Helius của bạn. Không bao giờ đưa lên GitHub. |
 | `AI_PROVIDER` | để trống (tự chọn) | Chỉ nhận `grok`, `gemini` hoặc `none`. Để trống thì chương trình tự chọn: có `XAI_API_KEY` thì dùng `grok`; nếu còn cờ cũ `USE_GEMINI=1` thì dùng `gemini`; không thì `none`. Đừng ghi `auto` — giá trị đó không hợp lệ và chương trình sẽ tắt AI. |
+| `AI_LANG` | `vi` | Ngôn ngữ bản tóm tắt AI: `vi` (mặc định) hoặc `en`. Cờ dòng lệnh `--ai-lang vi` hoặc `--ai-lang en` được ưu tiên hơn. Chỉ đổi phần chỉ dẫn và ngôn ngữ trả lời; dữ liệu gửi đi không đổi. |
 | `XAI_API_KEY` / `XAI_MODEL` | model `grok-4.7` | Khóa và model xAI cho bản tóm tắt Grok ([console.x.ai](https://console.x.ai)). |
 | `GEMINI_API_KEY` / `GEMINI_MODEL` | — | Chỉ khi `AI_PROVIDER=gemini` (`pip install -r requirements-gemini.txt`). Bạn phải tự điền tên model. |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | để trống = tắt | Gửi Telegram, tuỳ chọn. |
@@ -94,7 +99,7 @@ Các biến hữu ích trong `.env` (chỉ `HELIUS_API_KEY` là bắt buộc):
 
 File khoá chạy đơn giúp hai tiến trình không ghi đè nhau.
 
-## Xây dựng cùng Grok
+## Cách dùng Grok
 
 Dự án được thiết kế và viết với các trợ lý lập trình dùng Grok. Tác giả không phải lập trình viên: người viết đặc tả, chạy thử và báo lỗi; các trợ lý viết code, rà soát và viết test.
 
@@ -120,7 +125,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-Mọi lời gọi HTTP đều được giả lập: test chạy không cần mạng và không cần khóa. Trên cây mã này, bộ test cho **97 passed**.
+Mọi lời gọi HTTP đều được giả lập: test chạy không cần mạng và không cần khóa. Trên cây mã này, bộ test cho **110 passed**.
 
 CI nằm ở [`.github/workflows/tests.yml`](.github/workflows/tests.yml): chạy `ruff check .` và `pytest -q` trên Python **3.10** và **3.12**.
 
