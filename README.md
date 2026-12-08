@@ -8,9 +8,9 @@ Take a full snapshot of a Solana token's holders and show which wallets accumula
 ![python](https://img.shields.io/badge/python-3.10%2B-blue)
 [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-![Example report built from synthetic data](docs/sample-output.png)
+![Example report built from synthetic data, with an English reading guide](docs/sample-output.en.png)
 
-*Example data: synthetic wallets and balances, rendered by the real report formatter (`python tools/make_demo.py`). An animated version is in [`docs/sample-output.gif`](docs/sample-output.gif). Not real holders, not a buy/sell signal.*
+*Example data: synthetic wallets (the demo wallets start with `Fake`; the pool line shows the public Raydium authority address) and balances, rendered by the real report formatter (`python tools/make_demo.py`). The report itself is in Vietnamese; the English glossary under the terminal is hand-written documentation added outside the program's output. It is not program output and not Grok output. The plain Vietnamese render is [`docs/sample-output.png`](docs/sample-output.png) and an animated version is [`docs/sample-output.gif`](docs/sample-output.gif). Not real holders, not a buy/sell signal.*
 
 > Research data only. **Not financial advice.** A wallet accumulating or distributing does not tell you where the price will go.
 

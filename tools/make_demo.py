@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Render docs/sample-output.png (and docs/sample-output.gif) from the program's REAL report formatter.
+"""Render docs/sample-output.png, docs/sample-output.gif and docs/sample-output.en.png from the program's REAL report formatter.
+
+The report formatter only produces Vietnamese text. docs/sample-output.en.png is the same real
+render with an English reading guide (glossary) added BELOW the terminal area. The glossary is
+hand-written documentation: it is not program output and not output of any AI model.
 
 The input is a small SYNTHETIC fixture ("example data"): made-up wallet addresses and balances,
 the placeholder mint from tokens.example.json. No network, no API key, no personal data.
@@ -7,6 +11,7 @@ the placeholder mint from tokens.example.json. No network, no API key, no person
     pip install pillow
     python tools/make_demo.py
 """
+import hashlib
 import sys
 from pathlib import Path
 
@@ -27,11 +32,20 @@ DEC = 6
 
 
 def fake_wallet(i):
-    """Synthetic address on the ed25519 curve (looks like a normal wallet, belongs to nobody)."""
+    """Synthetic wallet address: starts with "Fake", valid base58, 44 characters, on the ed25519 curve.
+
+    The 40 characters after the prefix come from a SHA-256 of a fixed seed, so the output is
+    deterministic. It looks like a normal wallet to the report formatter but belongs to nobody."""
     salt = 0
     while True:
-        addr = ht.b58encode(bytes([i, 0xD3, salt]) + b"\x5a" * 29)
-        if ht.is_on_curve(addr):
+        digest = hashlib.sha256(f"solana-holder-tracker-example:{i}:{salt}".encode()).digest()
+        n = int.from_bytes(digest + digest, "big") % (58 ** 40)
+        tail = ""
+        for _ in range(40):
+            n, r = divmod(n, 58)
+            tail = ht.B58_ALPHABET[r] + tail
+        addr = "Fake" + tail
+        if ht.is_valid_address(addr) and ht.is_on_curve(addr):
             return addr
         salt += 1
 
@@ -119,6 +133,85 @@ def draw(lines, size=15, pad=18, ref=None):
     return im
 
 
+GLOSSARY = [
+    ("DANH SÁCH VÍ GOM/XẢ", "List of accumulating / distributing wallets"),
+    ("CHỈ ĐỂ THAM KHẢO", "For reference only - not a buy/sell signal"),
+    ("Đối soát giữa ... và ...", "Compared between the two scans (previous and current)"),
+    ("Dữ liệu lần trước: ĐỦ | lần này: ĐỦ", "Data: previous = complete | current = complete"),
+    ("TỔNG KẾT", "SUMMARY - every wallet that changed, not only the top"),
+    ("Ví tăng / ví giảm", "Wallets up / wallets down (incl. new / sold-out)"),
+    ("TOP VÍ GOM MẠNH (ACCUMULATING)", "Top wallets that accumulated most"),
+    ("TOP VÍ XẢ MẠNH (DISTRIBUTING)", "Top wallets that distributed most"),
+    ("Gom thêm / Xả bớt", "Added / Reduced"),
+    ("Trước -> Nay", "Before -> Now (% of total supply in brackets)"),
+    ("VÍ MỚI", "NEW WALLET - first seen in complete data"),
+    ("Soi ví", "Inspect wallet (Solscan link)"),
+    ("NGHI POOL/CEX/PDA", "Suspected pool / exchange / program-derived address - listed separately, never ranked"),
+    ("Giảm", "Decrease"),
+]
+EN_TITLE = "English reading guide (added outside the program's output)"
+EN_NOTE = ("The terminal text above is the program's real report, which is Vietnamese. This glossary is hand-written "
+           "documentation. It is not program output and not output of Grok or any other AI. Synthetic data only.")
+
+
+def wrap(text, f, width):
+    words, line, out = text.split(), "", []
+    for w_ in words:
+        t = (line + " " + w_).strip()
+        if f.getlength(t) <= width or not line:
+            line = t
+        else:
+            out.append(line)
+            line = w_
+    return out + ([line] if line else [])
+
+
+def draw_en_companion(term_img, pad=22):
+    """Terminal render (real Vietnamese output) + English glossary panel below it."""
+    w = term_img.width
+    f_title = font(19)
+    f_row = font(15)
+    f_note = font(14)
+    col_w = (w - pad * 3) // 2
+    rows = []
+    for vi, en in GLOSSARY:
+        rows.append((wrap(vi, f_row, col_w * 0.45), wrap(en, f_row, col_w * 0.55 - 10)))
+    lh = 21
+    note_lines = wrap(EN_NOTE, f_note, w - pad * 2)
+    PANEL = (16, 22, 34)
+    # split rows into two columns (balanced by height)
+    heights = [max(len(a), len(b)) * lh + 7 for a, b in rows]
+    half, acc, cut = sum(heights) / 2, 0, 0
+    for i, h_ in enumerate(heights):
+        acc += h_
+        cut = i + 1
+        if acc >= half:
+            break
+    cols = [rows[:cut], rows[cut:]]
+    col_h = max(sum(heights[:cut]), sum(heights[cut:]))
+    panel_h = pad + 36 + col_h + 12 + len(note_lines) * 20 + pad + 16
+    im = Image.new("RGB", (w, term_img.height + panel_h), PANEL)
+    im.paste(term_img, (0, 0))
+    d = ImageDraw.Draw(im)
+    y0 = term_img.height
+    d.rectangle([0, y0, w, y0 + 4], fill=(56, 139, 253))
+    d.text((pad, y0 + pad), EN_TITLE, font=f_title, fill=(121, 192, 255))
+    for ci, col in enumerate(cols):
+        x = pad + ci * (col_w + pad)
+        y = y0 + pad + 36
+        for (left, right), h_ in zip(col, heights[:cut] if ci == 0 else heights[cut:]):
+            for k, t in enumerate(left):
+                d.text((x, y + k * lh), t, font=f_row, fill=(255, 211, 105))
+            for k, t in enumerate(right):
+                d.text((x + col_w * 0.45 + 10, y + k * lh), t, font=f_row, fill=(230, 237, 243))
+            y += h_
+    ny = y0 + pad + 36 + col_h + 12
+    d.rectangle([pad - 8, ny - 6, w - pad + 8, ny + len(note_lines) * 20 + 8], outline=(56, 139, 253), width=1)
+    for k, t in enumerate(note_lines):
+        d.text((pad, ny + k * 20), t, font=f_note, fill=(160, 190, 230))
+    return im
+
+
 def main():
     lines = report_lines()
     out = ROOT / "docs"
@@ -126,6 +219,9 @@ def main():
     img = draw(lines)
     img.save(out / "sample-output.png", optimize=True)
     print("wrote", out / "sample-output.png", img.size)
+    en = draw_en_companion(img)
+    en.save(out / "sample-output.en.png", optimize=True)
+    print("wrote", out / "sample-output.en.png", en.size)
     # GIF: report "types" itself line by line (fixed canvas size)
     full = draw(lines)
     frames = []
