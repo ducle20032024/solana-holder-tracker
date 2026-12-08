@@ -32,7 +32,7 @@ except ImportError:  # pragma: no cover
     load_dotenv = None
 
 BASE_DIR = Path(__file__).resolve().parent
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 # ============================================================
 # Cấu hình (đọc từ môi trường / .env)
@@ -45,6 +45,8 @@ HELIUS_CREDITS_PER_GETTOKENSUPPLY = 1     # RPC chuẩn = 1 credit/lần gọi
 XAI_CHAT_URL = "https://api.x.ai/v1/chat/completions"
 XAI_HOST = "api.x.ai"
 DEFAULT_XAI_MODEL = "grok-4.7"
+AI_LANGS = ("vi", "en")
+DEFAULT_AI_LANG = "vi"   # ngôn ngữ phần tóm tắt AI: vi (mặc định) hoặc en
 AI_PROVIDERS = ("grok", "gemini", "none")
 
 
@@ -87,6 +89,17 @@ def resolve_ai_provider(raw, xai_api_key, use_gemini_flag=False):
     return "none"
 
 
+def resolve_ai_lang(raw):
+    """Ngôn ngữ tóm tắt AI: 'vi' (mặc định) hoặc 'en'. Giá trị lạ -> báo và dùng mặc định."""
+    raw = (raw or "").strip().lower()
+    if not raw:
+        return DEFAULT_AI_LANG
+    if raw in AI_LANGS:
+        return raw
+    print(f"⚠️ AI_LANG='{raw}' không hợp lệ (chỉ vi|en) - dùng '{DEFAULT_AI_LANG}'.")
+    return DEFAULT_AI_LANG
+
+
 class Config:
     """Gom toàn bộ cấu hình. Gọi Config.from_env() SAU khi đã nạp .env."""
 
@@ -95,6 +108,7 @@ class Config:
         self.ai_provider = "none"      # "grok" | "gemini" | "none"
         self.xai_api_key = ""
         self.xai_model = DEFAULT_XAI_MODEL
+        self.ai_lang = DEFAULT_AI_LANG  # "vi" | "en"
         self.gemini_api_key = ""
         self.gemini_model = ""
         self.use_gemini = False        # True khi ai_provider == "gemini" (giữ để tương thích)
@@ -126,6 +140,7 @@ class Config:
             os.environ.get("AI_PROVIDER", ""), c.xai_api_key,
             os.environ.get("USE_GEMINI", "0").strip() == "1")
         c.use_gemini = c.ai_provider == "gemini"
+        c.ai_lang = resolve_ai_lang(os.environ.get("AI_LANG", ""))
         c.telegram_bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
         c.telegram_chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
         c.max_pages = max(1, _env_int("MAX_PAGES", 20))
@@ -1151,11 +1166,30 @@ def compact_for_ai(results):
     return out
 
 
-def build_ai_prompt(results):
+def build_ai_prompt(results, lang=DEFAULT_AI_LANG):
+    data = json.dumps(compact_for_ai(results), ensure_ascii=False, indent=2)
+    if lang == "en":
+        return (
+            "You describe Solana on-chain data. Below are holder balance changes for a few tokens.\n\n"
+            f"{data}\n\n"
+            "How to read the keys: 'top_gom' / 'top_xa' are the rankings of accumulating and "
+            "distributing wallets; 'nghi_pool_cex_khong_xep_hang' lists suspected pool/CEX/PDA wallets - "
+            "these are NOT accumulation or distribution (pool/exchange movements mostly reflect other "
+            "people trading, and may be missed or mislabeled); 'tong_ket' is the total over every wallet "
+            "whose balance changed, not just the top; 'khoang_cach_giay' is the number of seconds "
+            "between the two scans.\n"
+            "IMPORTANT: this is NOT a buy or sell signal and you must NOT predict prices. "
+            "One owner may split funds across many wallets. "
+            "If a scan's data is incomplete, a 'new' wallet may not really be new.\n"
+            "Write a short report in English: (1) which token has the most accumulation/distribution "
+            "by % of supply (use only top_gom/top_xa, not the suspected-pool group); "
+            "(2) notable wallets for each token; (3) the limits of this data. "
+            "Give no investment advice."
+        )
     return (
         "Bạn là người mô tả dữ liệu on-chain Solana. Dưới đây là biến động số dư ví holder "
         "của một số token.\n\n"
-        f"{json.dumps(compact_for_ai(results), ensure_ascii=False, indent=2)}\n\n"
+        f"{data}\n\n"
         "Cách đọc các khóa: 'top_gom' / 'top_xa' là bảng xếp hạng ví gom và ví xả; "
         "'nghi_pool_cex_khong_xep_hang' là ví nghi pool/CEX/PDA — đây KHÔNG phải gom hay xả "
         "(biến động của pool/sàn chủ yếu phản ánh người khác mua bán, có thể còn sót hoặc gắn nhầm); "
@@ -1169,6 +1203,17 @@ def build_ai_prompt(results):
         "(2) các ví đáng chú ý của từng token; (3) những hạn chế của dữ liệu này. "
         "Không đưa ra lời khuyên đầu tư."
     )
+
+
+_AI_SYSTEM = {
+    "vi": "Bạn mô tả dữ liệu on-chain Solana. Không đưa lời khuyên đầu tư, không dự đoán giá.",
+    "en": "You describe Solana on-chain data. Give no investment advice and make no price predictions.",
+}
+
+
+def _ai_lang(cfg):
+    lang = getattr(cfg, "ai_lang", DEFAULT_AI_LANG)
+    return lang if lang in AI_LANGS else DEFAULT_AI_LANG
 
 
 def build_gemini_prompt(results):  # tên cũ, giữ để tương thích
@@ -1194,8 +1239,8 @@ def generate_report_with_grok(results, cfg, session=None):
     payload = {
         "model": model,
         "messages": [
-            {"role": "system", "content": "Bạn mô tả dữ liệu on-chain Solana. Không đưa lời khuyên đầu tư, không dự đoán giá."},
-            {"role": "user", "content": build_ai_prompt(results)},
+            {"role": "system", "content": _AI_SYSTEM[_ai_lang(cfg)]},
+            {"role": "user", "content": build_ai_prompt(results, _ai_lang(cfg))},
         ],
         "temperature": 0.2,
         "stream": False,
@@ -1242,7 +1287,7 @@ def generate_report_with_gemini(results, cfg):
         return None
     try:
         client = genai.Client(api_key=cfg.gemini_api_key)
-        resp = client.models.generate_content(model=cfg.gemini_model, contents=build_ai_prompt(results))
+        resp = client.models.generate_content(model=cfg.gemini_model, contents=build_ai_prompt(results, _ai_lang(cfg)))
         text = (resp.text or "").strip()
     except Exception as e:  # noqa: BLE001 - thư viện bên ngoài, lỗi gì cũng chỉ báo
         print(f"❌ Lỗi Gemini: {redact(e, cfg.gemini_api_key)}")
@@ -1397,6 +1442,8 @@ def parse_args(argv=None):
     g.add_argument("--loop", type=int, metavar="GIÂY", help="Chạy lặp lại mỗi GIÂY giây (Ctrl+C để dừng)")
     ap.add_argument("--version", action="version", version=f"holder-tracker {VERSION}")
     ap.add_argument("--tokens", help="Đường dẫn tokens.json (mặc định: cạnh script)")
+    ap.add_argument("--ai-lang", choices=AI_LANGS, metavar="{vi,en}",
+                    help="Ngôn ngữ tóm tắt AI: vi (mặc định) hoặc en. Ghi đè biến AI_LANG trong .env")
     return ap.parse_args(argv)
 
 
@@ -1420,6 +1467,8 @@ def main(argv=None):
         return 2
     if args.tokens:
         cfg.tokens_file = Path(args.tokens)
+    if args.ai_lang:
+        cfg.ai_lang = args.ai_lang
     if args.loop is not None and args.loop < 60:
         print("❌ --loop phải từ 60 giây trở lên (tránh tốn credit và bị chặn).")
         return 2

@@ -781,7 +781,7 @@ def _sample_results():
 
 
 def _clear_ai_env(monkeypatch):
-    for k in ("AI_PROVIDER", "XAI_API_KEY", "XAI_MODEL", "USE_GEMINI"):
+    for k in ("AI_PROVIDER", "XAI_API_KEY", "XAI_MODEL", "USE_GEMINI", "AI_LANG"):
         monkeypatch.delenv(k, raising=False)
 
 
@@ -1139,3 +1139,79 @@ def test_ai_prompt_explains_suspect_group_is_not_ranking():
     assert "nghi_pool_cex_khong_xep_hang" in prompt
     assert "tong_ket" in prompt and "khoang_cach_giay" in prompt
     assert "KHÔNG phải gom" in prompt
+
+
+# ---------- ngôn ngữ tóm tắt AI (vi mặc định, en tuỳ chọn) ----------
+def test_ai_lang_default_is_vi(monkeypatch):
+    _clear_ai_env(monkeypatch)
+    assert ht.Config().ai_lang == "vi" == ht.DEFAULT_AI_LANG
+    assert ht.Config.from_env().ai_lang == "vi"
+
+
+@pytest.mark.parametrize("raw,expected", [("en", "en"), (" EN ", "en"), ("vi", "vi"), ("", "vi")])
+def test_ai_lang_env(monkeypatch, raw, expected):
+    _clear_ai_env(monkeypatch)
+    monkeypatch.setenv("AI_LANG", raw)
+    assert ht.Config.from_env().ai_lang == expected
+
+
+def test_ai_lang_invalid_env_falls_back_to_vi(monkeypatch, capsys):
+    _clear_ai_env(monkeypatch)
+    monkeypatch.setenv("AI_LANG", "fr")
+    assert ht.Config.from_env().ai_lang == "vi"
+    assert "AI_LANG" in capsys.readouterr().out
+
+
+def test_prompt_language_switch_keeps_safety_rules():
+    vi = ht.build_ai_prompt(_sample_results())
+    assert vi == ht.build_ai_prompt(_sample_results(), "vi")
+    assert "bằng tiếng Việt" in vi and "KHÔNG phải tín hiệu mua" in vi
+    en = ht.build_ai_prompt(_sample_results(), "en")
+    assert "in English" in en and "tiếng Việt" not in en
+    assert "NOT a buy or sell signal" in en and "NOT predict prices" in en
+    assert "no investment advice" in en.lower()
+    for key in ("top_gom", "top_xa", "nghi_pool_cex_khong_xep_hang", "tong_ket", "khoang_cach_giay"):
+        assert key in en and key in vi
+    assert wallet(1) in en  # cùng dữ liệu công khai, chỉ khác ngôn ngữ chỉ dẫn
+
+
+def test_grok_request_uses_english_when_configured(cfg):
+    _grok_cfg(cfg)
+    cfg.ai_lang = "en"
+    s = FakeSession([FakeResp(200, {"choices": [{"message": {"content": "ok"}}]})])
+    assert ht.generate_report_with_grok(_sample_results(), cfg, s) == "ok"
+    msgs = s.calls[0][2]["json"]["messages"]
+    assert "price predictions" in msgs[0]["content"]
+    assert "in English" in msgs[1]["content"] and "tiếng Việt" not in msgs[1]["content"]
+
+
+def test_grok_request_defaults_to_vietnamese(cfg):
+    _grok_cfg(cfg)
+    s = FakeSession([FakeResp(200, {"choices": [{"message": {"content": "ok"}}]})])
+    ht.generate_report_with_grok(_sample_results(), cfg, s)
+    assert "bằng tiếng Việt" in s.calls[0][2]["json"]["messages"][1]["content"]
+
+
+def test_cli_ai_lang_flag_parsed_and_overrides_env(monkeypatch):
+    assert ht.parse_args([]).ai_lang is None
+    assert ht.parse_args(["--ai-lang", "en"]).ai_lang == "en"
+    with pytest.raises(SystemExit):
+        ht.parse_args(["--ai-lang", "fr"])
+
+    class _Lock:
+        def __init__(self, *a): pass
+        def acquire(self): return True
+        def release(self): pass
+
+    seen = {}
+    _clear_ai_env(monkeypatch)
+    monkeypatch.setenv("AI_LANG", "vi")
+    monkeypatch.setenv("HELIUS_API_KEY", "TESTKEY_NOT_REAL_123")
+    monkeypatch.setattr(ht, "load_dotenv", None)
+    monkeypatch.setattr(ht, "RunLock", _Lock)
+    monkeypatch.setattr(ht, "run_once", lambda c, *a, **k: seen.setdefault("lang", c.ai_lang))
+    assert ht.main(["--once", "--ai-lang", "en"]) == 0
+    assert seen["lang"] == "en"
+    seen.clear()
+    assert ht.main(["--once"]) == 0
+    assert seen["lang"] == "vi"
