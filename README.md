@@ -1,0 +1,138 @@
+[English](README.md) | [Tiếng Việt](README.vi.md)
+
+# solana-holder-tracker
+
+Take a full snapshot of a Solana token's holders and show which wallets accumulated or distributed between two complete runs.
+
+[![tests](https://github.com/ducle20032024/solana-holder-tracker/actions/workflows/tests.yml/badge.svg)](https://github.com/ducle20032024/solana-holder-tracker/actions/workflows/tests.yml)
+![python](https://img.shields.io/badge/python-3.10%2B-blue)
+[![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+![Example report built from synthetic data](docs/sample-output.png)
+
+*Example data: synthetic wallets and balances, rendered by the real report formatter (`python tools/make_demo.py`). An animated version is in [`docs/sample-output.gif`](docs/sample-output.gif). Not real holders, not a buy/sell signal.*
+
+> Research data only. **Not financial advice.** A wallet accumulating or distributing does not tell you where the price will go.
+
+## Why / What it does
+
+Raw holder lists are huge and noisy. Pools and vaults look like whales, and a truncated scan can make any wallet look "new". This tool is conservative about what it claims.
+
+- **Full holder snapshots.** For each token in `tokens.json` it downloads every holder through [Helius](https://www.helius.dev/) (`getTokenAccounts`, paginated), saves a snapshot, and compares it with the last valid snapshot.
+- **Accumulation and distribution.** It ranks the wallets that added or reduced the most (in tokens and in % of total supply), with a Solscan link for each. The first run only stores a baseline; comparisons start from the second complete run.
+- **It refuses to guess on bad data.** Rankings, "new wallet", "sold out" and "almost sold out" (`GẦN NHƯ BÁN SẠCH`) labels are produced only when **both** snapshots are complete. A snapshot that looks broken (too few holders, a sudden drop) is never saved. Incomplete results are labelled as unknown / low confidence.
+- **Whole-picture summary.** Besides the top N lists, the report totals every wallet that changed (wallets up/down, new and sold-out wallets, net % of supply), shows the time gap between the two scans, and shows the net movement of the excluded pool/vault wallets. A short version is also printed in the console.
+- **Per-token pool and vault filters.** Pools and vaults are detected dynamically (DexScreener pairs, RugCheck known accounts, program-derived addresses, plus your optional `exclude_wallets.txt`). Wallets that merely look like pools (program-derived addresses, or holding more than `SUSPECT_PCT` of supply) are listed in a separate section and are never ranked as accumulators or distributors. There is no hard-coded exchange wallet list.
+- **Optional summary and alerts.** After a comparison you can ask **Grok (xAI)** or Gemini to write a short plain-language summary, and optionally send the report to Telegram. Each run also prints a Helius credit estimate before and after.
+
+## Quick start
+
+You need **Python 3.10 or newer** and a Helius API key ([dashboard.helius.dev](https://dashboard.helius.dev)). A key is required; this tool does not fall back to the public Solana RPC.
+
+**Linux / macOS:**
+
+```bash
+git clone https://github.com/ducle20032024/solana-holder-tracker.git
+cd solana-holder-tracker
+python3 -m venv venv && source venv/bin/activate && pip install -r requirements.txt
+cp .env.example .env && cp tokens.example.json tokens.json
+```
+
+Open `.env` and set `HELIUS_API_KEY=` **before you run the tool**. Also edit `tokens.json` to `{"SYMBOL": "<token mint address>"}`. `tokens.example.json` holds a placeholder mint, not a token you should track. Never commit `.env` or `tokens.json` (both are git-ignored).
+
+Then:
+
+```bash
+python holder_tracker.py --once
+```
+
+**Windows** (PowerShell):
+
+```powershell
+git clone https://github.com/ducle20032024/solana-holder-tracker.git
+cd solana-holder-tracker
+py -3 -m venv venv; .\venv\Scripts\Activate.ps1; pip install -r requirements.txt
+copy .env.example .env; copy tokens.example.json tokens.json
+```
+
+Open `.env` and set `HELIUS_API_KEY=` **before you run the tool**. Also edit `tokens.json` as above. Then:
+
+```powershell
+python holder_tracker.py --once
+```
+
+To run on a schedule: `python holder_tracker.py --loop 3600` (minimum interval is 60 seconds). Results go to `holder_data/` (snapshots) and `wallet_exports/` (the report). `python holder_tracker.py --version` prints the program version; the same version also appears in the report header.
+
+Optional: set `XAI_API_KEY=` in `.env` for a Grok summary, or see the variables below for Gemini and Telegram.
+
+## How it works
+
+```mermaid
+flowchart LR
+  A[tokens.json] --> B[Fetch all holders via Helius]
+  B --> C[Save snapshot only if it looks complete]
+  C --> D[Compare with last valid snapshot]
+  D --> E[Rank accumulators and distributors]
+  E --> F[Optional Grok or Gemini summary]
+  E --> G[Optional Telegram]
+```
+
+Useful settings in `.env` (only `HELIUS_API_KEY` is required):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HELIUS_API_KEY` | (required) | Your Helius key. Never commit it. |
+| `AI_PROVIDER` | empty (auto-select) | Only `grok`, `gemini` or `none`. Leave it empty to auto-select: `grok` if `XAI_API_KEY` is set, else `gemini` if legacy `USE_GEMINI=1`, else `none`. Do not set it to `auto` — that is not a valid value and the tool will turn AI off. |
+| `XAI_API_KEY` / `XAI_MODEL` | model `grok-4.7` | xAI key and model for Grok summaries ([console.x.ai](https://console.x.ai)). |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | — | Only if `AI_PROVIDER=gemini` (`pip install -r requirements-gemini.txt`). You must set the model name yourself. |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | empty = off | Optional Telegram delivery. |
+| `MAX_PAGES` | `20` | Pages per token (1 page = 1000 token accounts = 10 Helius credits). |
+| `KEEP_SNAPSHOTS` | `48` | Snapshots kept per token. |
+| `TOP_N` | `10` | Wallets listed in each accumulate / distribute table. |
+| `SUSPECT_PCT` | `5` | Wallets holding more than this % of supply are labelled "suspected pool/CEX". |
+| `EXCLUDE_SUSPECTS` | `0` | `1` = hide those suspected wallets completely (by default they are listed in a separate section, not ranked). |
+
+A single-run lock file stops two processes from overwriting each other.
+
+## Built with Grok
+
+This project was designed and built with Grok-powered AI coding agents. The author is not a programmer: they wrote the specifications, ran the tool, and reported problems; the agents wrote, reviewed, and tested the code.
+
+At runtime it can also **call the Grok API (xAI)** to write an optional short summary of a finished report, when `AI_PROVIDER=grok` or when `XAI_API_KEY` is set and `AI_PROVIDER` is empty. The call is `POST https://api.x.ai/v1/chat/completions` (OpenAI-compatible). The default model is `grok-4.7` (override with `XAI_MODEL`). The tracker itself works without any AI key. Gemini is a separate optional provider.
+
+What is sent to the AI provider: public on-chain aggregates only (token symbol, public wallet addresses, balance changes, % of supply). No API keys, no file paths, no local personal data. The prompt tells the model to describe the data, note its limits, and give **no price prediction and no investment advice**. Only `https://api.x.ai` is allowed for Grok (host check, redirects refused, timeouts and retry). Keys are redacted from log lines. If the AI call fails, the summary is skipped and the tracker keeps working.
+
+The unit tests mock this API. This repository has not been live-tested with a real xAI key, so try it on one small token first.
+
+## Safety and privacy
+
+- **Research only, not financial advice.** People split funds across many wallets, so a "new accumulator" may not be a new person. Snapshots are point-in-time: buying and selling between two runs is invisible. Pool and exchange detection is a heuristic and can miss or mislabel wallets.
+- Keys stay in `.env` (already git-ignored). `.env.example` has placeholders only. A unit test scans the repo for key-shaped strings.
+- If you turn AI on, public wallet addresses and % of supply in the report are sent to that provider (xAI or Google). Do not enable it if you do not want that.
+- Only public blockchain data and public APIs (Helius, DexScreener, RugCheck, and optionally xAI, Google, or Telegram) are contacted.
+- If a token has more than `MAX_PAGES × 1000` token accounts, the snapshot is truncated and the tool **refuses to rank**. Helius pages are not sorted by balance, so a wallet with many token accounts can be under-counted when the cap is hit. Token-2022 tokens with special extensions may also behave differently.
+- The tool does not sign or send transactions and never asks for a private key or seed phrase.
+
+## Tests and CI
+
+```bash
+pip install -r requirements-dev.txt
+pytest -q
+```
+
+Every HTTP call is mocked: tests run offline and do not need a key. On this tree the suite reports **97 passed**.
+
+CI is [`.github/workflows/tests.yml`](.github/workflows/tests.yml): `ruff check .` and `pytest -q` on Python **3.10** and **3.12**.
+
+To regenerate the sample image: `pip install -r requirements-demo.txt && python tools/make_demo.py`.
+
+## Roadmap
+
+There is no separate public roadmap file. Sensible next steps, with no promise of dates:
+
+- Optional Windows runner in CI (CI today is Ubuntu only).
+- Flag wallets that accumulate or distribute across several snapshots, not only the last two, and add summary totals in the report.
+
+## License
+
+[MIT](LICENSE). Copyright (c) 2026 ducle20032024. Use at your own risk. Memecoins are extremely risky and you can lose everything.

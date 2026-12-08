@@ -1,0 +1,2 @@
+# Chỉ cài nếu muốn dùng Gemini (USE_GEMINI=1). Dữ liệu ví sẽ được gửi sang Google.
+google-genai

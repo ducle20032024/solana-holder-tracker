@@ -1,0 +1,1 @@
+# Mỗi dòng một địa chỉ ví muốn loại khỏi bảng xếp hạng (ví sàn, ví pool bạn biết chắc). Dòng bắt đầu bằng # là ghi chú.

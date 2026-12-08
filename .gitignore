@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+holder_data/
+wallet_exports/
+__pycache__/
+venv/
+.venv/
+*.log
+*.tmp
+.pytest_cache/
+tokens.json
+exclude_wallets.txt
+holder_tracker.lock
+.ruff_cache/
+*.zip
