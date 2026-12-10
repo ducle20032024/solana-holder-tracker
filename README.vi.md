@@ -26,6 +26,9 @@ Danh sách holder thô vừa dài vừa nhiễu. Pool và vault trông như "cá
 - **Gom và xả.** Xếp hạng các ví tăng hoặc giảm nhiều nhất (theo số token và theo % tổng cung), kèm link Solscan. Lần chạy đầu chỉ lưu mốc; từ lần chạy đầy đủ thứ hai mới có so sánh.
 - **Không đoán khi dữ liệu xấu.** Bảng xếp hạng, nhãn "ví mới", "đã bán sạch" và "gần như bán sạch" (`GẦN NHƯ BÁN SẠCH`) chỉ xuất hiện khi **cả hai** ảnh chụp đều đầy đủ. Ảnh chụp trông lỗi (quá ít holder, giảm đột ngột) sẽ không được lưu. Kết quả thiếu được ghi là chưa rõ / độ tin cậy thấp.
 - **Bức tranh toàn cảnh.** Ngoài danh sách top N, báo cáo cộng tổng mọi ví đổi số dư (ví tăng/giảm, ví mới, ví bán sạch, chênh lệch ròng theo % tổng cung), cho biết hai lần quét cách nhau bao lâu, và biến động ròng của các ví pool/vault đã loại. Một bản ngắn cũng được in ra màn hình.
+- **Hạng nắm giữ trên từng dòng.** Mỗi dòng gom / xả ghi hạng của ví trong các ví thường ở lần quét này và lần trước (ví có thể nhảy hạng, ví dụ từ #5645 lên #46). Ví thường = đã bỏ ví pool/vault bị loại và ví nghi pool/CEX.
+- **Xu hướng qua nhiều lần quét, kèm giá.** Mỗi ảnh chụp mới lưu thêm giá DexScreener (`priceUsd` của cặp có `liquidity.usd` lớn nhất trong các cặp mà token này là `baseToken`; cặp mà token nằm phía quote bị bỏ qua vì `priceUsd` của cặp đó là giá của token kia; kèm địa chỉ cặp; DexScreener lỗi thì giá để trống, ảnh chụp holder vẫn lưu). Báo cáo thêm một khối nhiều lần quét, chỉ dùng ảnh chụp ĐỦ dữ liệu cách nhau ít nhất `CHAIN_MIN_GAP_HOURS` (ảnh sát hơn bị bỏ): tổng theo nhóm hạng (các ví đang đứng hạng 1–50, 51–70, 71–100 và trên 100 **ở lần này**, cùng số dư của chính các ví đó ở các lần trước), các ví tăng số dư dần (tăng ở ít nhất 2 khoảng, có khoảng mới nhất, và cao hơn đầu chuỗi; ví mới chỉ tính một lần tăng), nhóm ví cùng tăng ở cùng các lần quét (vẫn có thể là một người chia nhiều ví), và thay đổi giá của cả cửa sổ kèm khoảng thời gian. Nếu không ví nào đổi số dư so với lần quét trước, báo cáo vẫn được ghi (khối xu hướng, dòng giá và nhận định) miễn là đã có lần quét trước; chỉ lần quét đầu tiên, chưa có gì để so, thì không ra báo cáo.
+- **Kết luận thận trọng.** Dòng "có ví hoặc nhóm đang tăng số dư, giá chưa tăng nhiều" chỉ hiện khi có ít nhất 3 ảnh chụp như trên, có ví tăng dần hoặc nhóm hạng tăng, giá thay đổi ≤ `ACCUM_MAX_PRICE_RISE_PCT`, và số dư ví thường không giảm ròng. Giá giảm từ `PRICE_DROP_STRONG_PCT` trở lên được ghi "giá đã giảm mạnh". Ảnh chụp cũ không có giá và DexScreener không trả giá quá khứ, nên khi chưa có hai ảnh chụp có giá, báo cáo ghi chưa biết giá đã tăng hay chưa. Riêng: nếu giá tăng từ `DIST_PRICE_RISE_PCT` trở lên so với lần quét được giữ liền trước mà chênh lệch ròng ví thường dưới `DIST_NET_PCT`, báo cáo cảnh báo "Giá đang tăng nhưng số dư các ví thường đang giảm, có thể đang bị xả." (không khẳng định là bán). Số dư tăng có thể là nhận chuyển từ ví khác, chương trình không đọc giao dịch. Chỉ để tham khảo, không phải tín hiệu mua.
 - **Lọc pool và vault theo từng token.** Pool và vault được nhận diện động (cặp trên DexScreener, tài khoản đã biết của RugCheck, địa chỉ PDA, cộng file `exclude_wallets.txt` tuỳ chọn). Ví chỉ trông giống pool (địa chỉ PDA, hoặc giữ trên `SUSPECT_PCT` tổng cung) được liệt kê ở mục riêng và không bao giờ bị xếp hạng là ví gom/xả. Không có danh sách ví sàn viết cứng trong code.
 - **Tóm tắt và thông báo tuỳ chọn.** Sau khi so sánh, bạn có thể nhờ **Grok (xAI)** hoặc Gemini viết bản tóm tắt ngắn, dễ đọc, và tuỳ chọn gửi báo cáo sang Telegram. Mỗi lần chạy cũng in ước lượng credit Helius trước và sau.
 
@@ -96,6 +99,12 @@ Các biến hữu ích trong `.env` (chỉ `HELIUS_API_KEY` là bắt buộc):
 | `TOP_N` | `10` | Số ví hiện trong mỗi bảng gom / xả. |
 | `SUSPECT_PCT` | `5` | Ví giữ trên % này của tổng cung bị gắn nhãn "nghi pool/CEX". |
 | `EXCLUDE_SUSPECTS` | `0` | `1` = ẩn hẳn những ví bị nghi (mặc định: được tách riêng ở mục khác, không xếp hạng). |
+| `CHAIN_MIN_GAP_HOURS` | `2` | Xu hướng nhiều lần quét: bỏ ảnh chụp cách ảnh đã giữ dưới số giờ này. Khác với cảnh báo hai lần quét quá sát (10 phút). |
+| `CHAIN_MAX_SNAPSHOTS` | `4` | Số ảnh chụp tối đa trong chuỗi (tối thiểu 3 = 2 khoảng). |
+| `ACCUM_MAX_PRICE_RISE_PCT` | `15` | "Giá chưa tăng nhiều" = giá trong cửa sổ thay đổi ≤ % này. Giá giảm cũng thỏa. |
+| `PRICE_DROP_STRONG_PCT` | `30` | Giá giảm từ % này trở lên thì ghi "giá đã giảm mạnh". |
+| `DIST_PRICE_RISE_PCT` | `5` | Cảnh báo xả: giá tăng từ % này trở lên so với lần quét được giữ liền trước... |
+| `DIST_NET_PCT` | `0` | ...và chênh lệch ròng ví thường dưới % tổng cung này. |
 
 File khoá chạy đơn giúp hai tiến trình không ghi đè nhau.
 
@@ -125,7 +134,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-Mọi lời gọi HTTP đều được giả lập: test chạy không cần mạng và không cần khóa. Trên cây mã này, bộ test cho **110 passed**.
+Mọi lời gọi HTTP đều được giả lập: test chạy không cần mạng và không cần khóa. Trên cây mã này, bộ test cho **136 passed**.
 
 CI nằm ở [`.github/workflows/tests.yml`](.github/workflows/tests.yml): chạy `ruff check .` và `pytest -q` trên Python **3.10** và **3.12**.
 

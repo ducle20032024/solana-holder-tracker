@@ -842,7 +842,8 @@ def test_grok_payload_only_public_aggregates():
     blob = json.dumps(ht.compact_for_ai(_sample_results()))
     assert set(json.loads(blob)[0]) == {"symbol", "truoc", "nay", "du_lieu_lan_truoc_day_du",
                                          "du_lieu_lan_nay_day_du", "top_gom", "top_xa",
-                                         "khoang_cach_giay", "tong_ket", "nghi_pool_cex_khong_xep_hang"}
+                                         "khoang_cach_giay", "tong_ket", "nghi_pool_cex_khong_xep_hang",
+                                         "nhan_dinh_nhieu_lan_quet"}
 
 
 def test_grok_missing_key_is_graceful(cfg, capsys):

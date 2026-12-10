@@ -26,6 +26,9 @@ Raw holder lists are huge and noisy. Pools and vaults look like whales, and a tr
 - **Accumulation and distribution.** It ranks the wallets that added or reduced the most (in tokens and in % of total supply), with a Solscan link for each. The first run only stores a baseline; comparisons start from the second complete run.
 - **It refuses to guess on bad data.** Rankings, "new wallet", "sold out" and "almost sold out" (`GẦN NHƯ BÁN SẠCH`) labels are produced only when **both** snapshots are complete. A snapshot that looks broken (too few holders, a sudden drop) is never saved. Incomplete results are labelled as unknown / low confidence.
 - **Whole-picture summary.** Besides the top N lists, the report totals every wallet that changed (wallets up/down, new and sold-out wallets, net % of supply), shows the time gap between the two scans, and shows the net movement of the excluded pool/vault wallets. A short version is also printed in the console.
+- **Holder rank on every row.** Each accumulate / distribute row shows the wallet's rank among ordinary holders now and in the previous scan (a wallet can jump, e.g. from #5645 to #46). Ordinary holders = excluded pool/vault wallets and suspected pool/CEX wallets removed.
+- **Trend over several scans, with price.** Each new snapshot also stores the DexScreener price (`priceUsd` of the pair with the largest `liquidity.usd` among pairs where this token is the `baseToken` (a pair where it is the quote token is ignored, because its `priceUsd` is the other token's price), plus that pair address; empty if DexScreener fails, the holder snapshot is still saved). The report adds a multi-scan block built from complete snapshots at least `CHAIN_MIN_GAP_HOURS` apart (closer ones are skipped): rank-band totals (wallets ranked 1–50, 51–70, 71–100 and above 100 **now**, with the balances of those same wallets in earlier scans), wallets whose balance rose gradually (up in at least 2 intervals, including the latest, and above the chain start; a brand-new wallet counts as one rise only), groups of wallets that rose in the same scans (may still be one person with several wallets), and the price change over the whole window with its time span. If no wallet balance changed since the previous scan, the report is still written (trend block, price line and conclusions) as long as a previous scan exists; only the very first scan, which has nothing to compare, produces no report.
+- **Conservative conclusions.** "có ví hoặc nhóm đang tăng số dư, giá chưa tăng nhiều" (a wallet or group is increasing its balance and the price has not risen much) is printed only with at least 3 such snapshots, a gradual riser or rising rank band, price change ≤ `ACCUM_MAX_PRICE_RISE_PCT`, and no net decrease of ordinary wallets. A fall of `PRICE_DROP_STRONG_PCT` or more is flagged as a strong drop. Old snapshots have no price and DexScreener cannot return past prices, so until two priced snapshots exist the report says the price change is unknown. Separately, if the price rose at least `DIST_PRICE_RISE_PCT` since the previous kept scan while ordinary wallets' net balance fell below `DIST_NET_PCT`, it warns "Giá đang tăng nhưng số dư các ví thường đang giảm, có thể đang bị xả." (possible distribution, not proof of selling). A balance rise may be a transfer, not a buy: transactions are not read. Reference only, not a buy signal.
 - **Per-token pool and vault filters.** Pools and vaults are detected dynamically (DexScreener pairs, RugCheck known accounts, program-derived addresses, plus your optional `exclude_wallets.txt`). Wallets that merely look like pools (program-derived addresses, or holding more than `SUSPECT_PCT` of supply) are listed in a separate section and are never ranked as accumulators or distributors. There is no hard-coded exchange wallet list.
 - **Optional summary and alerts.** After a comparison you can ask **Grok (xAI)** or Gemini to write a short plain-language summary, and optionally send the report to Telegram. Each run also prints a Helius credit estimate before and after.
 
@@ -96,6 +99,12 @@ Useful settings in `.env` (only `HELIUS_API_KEY` is required):
 | `TOP_N` | `10` | Wallets listed in each accumulate / distribute table. |
 | `SUSPECT_PCT` | `5` | Wallets holding more than this % of supply are labelled "suspected pool/CEX". |
 | `EXCLUDE_SUSPECTS` | `0` | `1` = hide those suspected wallets completely (by default they are listed in a separate section, not ranked). |
+| `CHAIN_MIN_GAP_HOURS` | `2` | Multi-scan trend: skip a snapshot taken less than this many hours from the previously kept one. Separate from the short-gap warning (10 minutes). |
+| `CHAIN_MAX_SNAPSHOTS` | `4` | Most snapshots in the trend chain (minimum 3 = 2 intervals). |
+| `ACCUM_MAX_PRICE_RISE_PCT` | `15` | "Price has not risen much" = price change over the trend window ≤ this %. A fall also qualifies. |
+| `PRICE_DROP_STRONG_PCT` | `30` | A fall of this % or more is labelled "giá đã giảm mạnh". |
+| `DIST_PRICE_RISE_PCT` | `5` | Distribution warning: price rose at least this % since the previous kept scan... |
+| `DIST_NET_PCT` | `0` | ...and ordinary wallets' net change is below this % of supply. |
 
 A single-run lock file stops two processes from overwriting each other.
 
@@ -125,7 +134,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-Every HTTP call is mocked: tests run offline and do not need a key. On this tree the suite reports **110 passed**.
+Every HTTP call is mocked: tests run offline and do not need a key. On this tree the suite reports **136 passed**.
 
 CI is [`.github/workflows/tests.yml`](.github/workflows/tests.yml): `ruff check .` and `pytest -q` on Python **3.10** and **3.12**.
 

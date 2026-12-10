@@ -32,7 +32,7 @@ except ImportError:  # pragma: no cover
     load_dotenv = None
 
 BASE_DIR = Path(__file__).resolve().parent
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 # ============================================================
 # Cấu hình (đọc từ môi trường / .env)
@@ -122,6 +122,13 @@ class Config:
         self.min_ratio = 0.5          # snapshot "đủ" mới mà ít hơn 50% so với trước -> nghi lỗi
         self.suspect_pct = 5.0        # ví giữ > 5% supply bị đánh dấu "nghi pool/CEX"
         self.exclude_suspects = False  # True: loại hẳn ví nghi pool/CEX khỏi bảng xếp hạng
+        # --- Xu hướng nhiều lần quét (gom dần / cảnh báo xả) ---
+        self.chain_min_gap_hours = 2.0     # bỏ ảnh chụp cách ảnh đã giữ < 2 giờ (khác SHORT_GAP_SECONDS)
+        self.chain_max_snapshots = 4       # số ảnh chụp tối đa trong chuỗi (>= 3, tức >= 2 khoảng)
+        self.accum_max_price_rise_pct = 15.0  # "giá chưa tăng nhiều" = thay đổi giá <= +15%
+        self.price_drop_strong_pct = 30.0     # giá giảm từ 30% trở lên -> ghi "giá đã giảm mạnh"
+        self.dist_price_rise_pct = 5.0        # cảnh báo xả: giá tăng >= 5% so với lần quét giữ trước
+        self.dist_net_pct = 0.0               # cảnh báo xả: chênh lệch ròng ví thường < 0% supply
         self.tokens_file = BASE_DIR / "tokens.json"
         self.exclude_file = BASE_DIR / "exclude_wallets.txt"
         self.data_dir = BASE_DIR / "holder_data"
@@ -150,6 +157,12 @@ class Config:
         c.min_valid_holders = max(1, _env_int("MIN_VALID_HOLDERS", 10))
         c.suspect_pct = _env_float("SUSPECT_PCT", 5.0)
         c.exclude_suspects = os.environ.get("EXCLUDE_SUSPECTS", "0").strip() == "1"
+        c.chain_min_gap_hours = max(0.0, _env_float("CHAIN_MIN_GAP_HOURS", 2.0))
+        c.chain_max_snapshots = max(3, _env_int("CHAIN_MAX_SNAPSHOTS", 4))
+        c.accum_max_price_rise_pct = _env_float("ACCUM_MAX_PRICE_RISE_PCT", 15.0)
+        c.price_drop_strong_pct = abs(_env_float("PRICE_DROP_STRONG_PCT", 30.0))
+        c.dist_price_rise_pct = _env_float("DIST_PRICE_RISE_PCT", 5.0)
+        c.dist_net_pct = _env_float("DIST_NET_PCT", 0.0)
         return c
 
 
@@ -555,15 +568,55 @@ def load_exclude_file(path):
     return found
 
 
-def fetch_dexscreener_pairs(session, mint):
-    """Địa chỉ pool/pair của token từ DexScreener (công khai, không cần khóa)."""
+def empty_price():
+    return {"price_usd": None, "price_pair": None, "price_liquidity_usd": None}
+
+
+def _to_float(x):
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if v == v and v not in (float("inf"), float("-inf")) else None
+
+
+def pick_dexscreener_price(pairs, mint):
+    """Giá USD từ DexScreener: priceUsd của cặp có liquidity.usd LỚN NHẤT.
+    Chỉ xét cặp mà token này là baseToken (priceUsd của DexScreener là giá của baseToken;
+    nếu token nằm ở phía quote thì priceUsd là giá của token kia). Không có cặp phù hợp -> giá trống."""
+    best, best_liq = None, None
+    for p in pairs or []:
+        if not isinstance(p, dict):
+            continue
+        base = p.get("baseToken") or {}
+        if not isinstance(base, dict) or base.get("address") != mint:
+            continue
+        price = _to_float(p.get("priceUsd"))
+        if price is None or price <= 0:
+            continue
+        liq = _to_float((p.get("liquidity") or {}).get("usd")) if isinstance(p.get("liquidity"), dict) else None
+        liq = liq if liq is not None else 0.0
+        if best is None or liq > best_liq:
+            best, best_liq = (price, p.get("pairAddress")), liq
+    if best is None:
+        return empty_price()
+    return {"price_usd": best[0], "price_pair": best[1], "price_liquidity_usd": best_liq}
+
+
+def fetch_dexscreener_pairs(session, mint, price_out=None):
+    """Địa chỉ pool/pair của token từ DexScreener (công khai, không cần khóa).
+    Nếu truyền price_out (dict) thì ghi thêm giá (xem pick_dexscreener_price) vào đó, cùng một lần gọi."""
+    if price_out is not None:
+        price_out.update(empty_price())
     try:
         resp = request_with_retry(
             session, "GET", f"https://api.dexscreener.com/latest/dex/tokens/{mint}", timeout=20)
         pairs = (resp.json() or {}).get("pairs") or []
     except (ApiError, ValueError) as e:
-        print(f"   ⚠️ DexScreener lỗi ({e}) - bỏ qua nguồn này.")
+        print(f"   ⚠️ DexScreener lỗi ({e}) - bỏ qua nguồn này (giá để trống).")
         return {}
+    if price_out is not None:
+        price_out.update(pick_dexscreener_price(pairs, mint))
     out = {}
     for p in pairs:
         addr = p.get("pairAddress")
@@ -601,11 +654,12 @@ def fetch_rugcheck_known(session, mint):
     return excluded, creators
 
 
-def build_exclusions(session, cfg, mint):
-    """Trả về dict {địa chỉ: lý do}. Dùng để khớp CẢ owner lẫn token account."""
+def build_exclusions(session, cfg, mint, price_out=None):
+    """Trả về dict {địa chỉ: lý do}. Dùng để khớp CẢ owner lẫn token account.
+    price_out (tuỳ chọn): dict nhận giá DexScreener lấy từ cùng lần gọi."""
     excl = dict(KNOWN_PROGRAM_IDS)
     excl.update(load_exclude_file(cfg.exclude_file))
-    excl.update(fetch_dexscreener_pairs(session, mint))
+    excl.update(fetch_dexscreener_pairs(session, mint, price_out))
     rc_excl, creators = fetch_rugcheck_known(session, mint)
     excl.update(rc_excl)
     for c in creators:  # creator vẫn được giữ, chỉ gắn nhãn
@@ -622,9 +676,12 @@ SNAPSHOT_VERSION = 2
 TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}([+-]\d{4})?\.json$")
 
 
-def build_snapshot(mint, accounts, complete, supply_raw, decimals, exclusions, pages):
+def build_snapshot(mint, accounts, complete, supply_raw, decimals, exclusions, pages, price=None, now=None):
     """Gộp token account -> số dư theo owner (số nguyên, đơn vị thô).
-    Lưu TOÀN BỘ owner; danh sách loại trừ được áp dụng lúc so sánh."""
+    Lưu TOÀN BỘ owner; danh sách loại trừ được áp dụng lúc so sánh.
+    price: giá DexScreener lúc quét (price_usd có thể None nếu lỗi/thiếu)."""
+    price = price or empty_price()
+    stamp = as_local(now)
     holders = {}
     excluded_owners = set()
     for acc in accounts:
@@ -642,8 +699,8 @@ def build_snapshot(mint, accounts, complete, supply_raw, decimals, exclusions, p
     return {
         "version": SNAPSHOT_VERSION,
         "mint": mint,
-        "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "timestamp_local": as_local().isoformat(timespec="seconds"),
+        "timestamp_utc": stamp.astimezone(timezone.utc).isoformat(timespec="seconds"),
+        "timestamp_local": stamp.isoformat(timespec="seconds"),
         "complete": bool(complete),
         "pages": pages,
         "fetched_accounts": len(accounts),
@@ -652,6 +709,11 @@ def build_snapshot(mint, accounts, complete, supply_raw, decimals, exclusions, p
         "supply_raw": str(supply_raw),
         "excluded_owners": sorted(excluded_owners),
         "holders": {k: str(v) for k, v in holders.items()},
+        # Giá lúc quét (DexScreener). Ảnh chụp cũ không có các khóa này; giá cũ không lấy lại được.
+        "price_usd": price.get("price_usd"),
+        "price_pair": price.get("price_pair"),
+        "price_liquidity_usd": price.get("price_liquidity_usd"),
+        "price_source": "dexscreener",
     }
 
 
@@ -799,6 +861,10 @@ def compare_snapshots(cur, prev, exclusions, creators=None, cfg=None):
     cur_h = {k: int(v) for k, v in cur["holders"].items() if k not in ex}
     prev_h = {k: int(v) for k, v in prev["holders"].items() if k not in ex}
     both_complete = bool(cur["complete"] and prev["complete"])
+    # Hạng nắm giữ (xem ordinary_view): chỉ có nghĩa khi ảnh chụp đó ĐỦ dữ liệu.
+    prev_ord, cur_ord = ordinary_view([prev, cur], ex, supply, suspect_pct)
+    rank_cur = holder_ranks(cur_ord) if cur["complete"] else {}
+    rank_prev = holder_ranks(prev_ord) if prev["complete"] else {}
     rows = []
     for w in set(cur_h) | set(prev_h):
         c = cur_h.get(w, 0)
@@ -828,6 +894,8 @@ def compare_snapshots(cur, prev, exclusions, creators=None, cfg=None):
             # bán gần hết (còn < 1% số dư cũ) nhưng không về đúng 0 (hay còn "bụi")
             "near_exit": status == "giam" and p > 0 and c * 100 < p,
             "remaining_pct": (c / p * 100.0) if p > 0 else None,
+            "rank_current": rank_cur.get(w),
+            "rank_previous": rank_prev.get(w),
         })
     unknown_statuses = ("khong_ro_moi", "roi_top_khong_ro", "khong_ro_tang", "khong_ro_giam")
     ranked = [r for r in rows if r["status"] in ("tang", "moi", "giam", "thoat")]
@@ -894,10 +962,329 @@ def summarize_changes(cur, prev, ex, rows, supply, dec):
 
 
 # ============================================================
+# Hạng nắm giữ và xu hướng qua nhiều lần quét
+# ============================================================
+_PDA_CACHE = {}
+
+
+def _is_pda(wallet):
+    if wallet not in _PDA_CACHE:
+        try:
+            _PDA_CACHE[wallet] = not is_on_curve(wallet)
+        except ValueError:
+            _PDA_CACHE[wallet] = False
+    return _PDA_CACHE[wallet]
+
+
+def ordinary_view(snaps, ex, supply, suspect_pct):
+    """Số dư của VÍ THƯỜNG trong từng ảnh chụp (cùng một tập ví cho cả danh sách snaps).
+    Ví thường = không nằm trong danh sách loại trừ ex (pool/hạ tầng: exclusions + excluded_owners),
+    và không bị nghi pool/CEX: địa chỉ PDA, hoặc số dư LỚN NHẤT trong các ảnh chụp đang xét
+    >= suspect_pct% tổng cung (giống cách compare_snapshots dùng max(trước, nay)).
+    Đây cũng là tập ví dùng cho 'chênh lệch ví thường'. Trả về list dict {ví: số dư thô}."""
+    maxbal = {}
+    for sn in snaps:
+        for w, v in sn["holders"].items():
+            if w in ex:
+                continue
+            v = int(v)
+            if v > maxbal.get(w, 0):
+                maxbal[w] = v
+    ordinary = {w for w, m in maxbal.items()
+                if not (pct_of_supply(m, supply) >= suspect_pct or _is_pda(w))}
+    return [{w: int(v) for w, v in sn["holders"].items() if w in ordinary and int(v) > 0} for sn in snaps]
+
+
+def holder_ranks(balances):
+    """{ví: hạng}. Hạng 1 = ví thường giữ nhiều nhất trong ảnh chụp đó; bằng số dư thì xếp theo địa chỉ
+    để hạng cố định giữa các lần chạy. Ví pool/hạ tầng bị loại và ví nghi pool/CEX KHÔNG được xếp hạng
+    (xem ordinary_view), nên hạng là thứ hạng trong các ví thường."""
+    order = sorted(balances.items(), key=lambda kv: (-kv[1], kv[0]))
+    return {w: i + 1 for i, (w, _) in enumerate(order)}
+
+
+RANK_BANDS = ((1, 50), (51, 70), (71, 100))
+
+
+def snapshot_time(snap):
+    try:
+        return datetime.fromisoformat(snap["timestamp_utc"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def load_chain_entries(token_dir, cur_name, min_holders=1):
+    """Mọi ảnh chụp hợp lệ tới (và gồm) ảnh hiện tại, cũ -> mới: list (tên, snap)."""
+    out = []
+    for p in snapshot_files(token_dir):
+        if p.stem > cur_name:
+            continue
+        snap = load_snapshot(p)
+        if snapshot_is_valid(snap, min_holders):
+            out.append((p.stem, snap))
+    return out
+
+
+def select_chain(entries, min_gap_seconds, max_len):
+    """Chuỗi ảnh chụp để so nhiều lần. Chỉ dùng ảnh chụp ĐỦ dữ liệu, có thời gian hợp lệ.
+    Neo ở ảnh hiện tại (phần tử cuối) rồi đi lùi: một ảnh chụp chỉ được giữ nếu cách ảnh đã giữ
+    liền sau nó ít nhất min_gap_seconds; ảnh sát nhau hơn thì bỏ. Giữ tối đa max_len ảnh (mới nhất).
+    Trả về list (tên, snap) cũ -> mới. Rỗng nếu ảnh hiện tại chưa đủ dữ liệu."""
+    if not entries:
+        return []
+    cur_name, cur = entries[-1]
+    if cur.get("complete") is not True or snapshot_time(cur) is None:
+        return []
+    kept = [(cur_name, cur)]
+    last_t = snapshot_time(cur)
+    for name, sn in reversed(entries[:-1]):
+        if len(kept) >= max_len:
+            break
+        t = snapshot_time(sn)
+        if sn.get("complete") is not True or t is None:
+            continue
+        if (last_t - t).total_seconds() >= min_gap_seconds:
+            kept.append((name, sn))
+            last_t = t
+    kept.reverse()
+    return kept
+
+
+def rose_gradually(series):
+    """'Gom dần' / tăng dần: số dư tăng ở ít nhất 2 khoảng, khoảng MỚI NHẤT cũng tăng,
+    và số dư cuối cao hơn đầu chuỗi. Cần ít nhất 3 điểm (2 khoảng).
+    Ví mới (0 -> có) chỉ tính là một lần tăng."""
+    if len(series) < 3:
+        return False
+    rises = sum(1 for a, b in zip(series, series[1:]) if b > a)
+    return rises >= 2 and series[-1] > series[-2] and series[-1] > series[0]
+
+
+def price_change_pct(old, new):
+    old, new = _to_float(old), _to_float(new)
+    if old is None or new is None or old <= 0 or new <= 0:
+        return None
+    return (new / old - 1.0) * 100.0
+
+
+MSG_NO_OLD_PRICE = "chưa có giá ở ảnh chụp cũ, chưa biết giá đã tăng hay chưa"
+MSG_NO_DIST_PRICE = "chưa có giá để xét cảnh báo xả"
+MSG_DIST_WARN = "Giá đang tăng nhưng số dư các ví thường đang giảm, có thể đang bị xả."
+MSG_ACCUM = "có ví hoặc nhóm đang tăng số dư, giá chưa tăng nhiều"
+MSG_REFERENCE = "Chỉ để tham khảo, không phải tín hiệu mua."
+MSG_SPLIT = ("Nhiều ví cùng tăng số dư qua cùng các lần quét vẫn có thể là MỘT người chia ra nhiều ví, "
+             "nên không coi đó là nhiều người.")
+MSG_NOT_BUY = ("\"Số dư tăng\" có thể là mua, cũng có thể là nhận token chuyển từ ví khác; "
+               "chương trình không đọc giao dịch nên không nói là đã mua.")
+
+
+def analyze_trend(entries, exclusions, cfg=None):
+    """Xu hướng qua nhiều lần quét. entries: (tên, snap) cũ -> mới, phần tử cuối là ảnh hiện tại.
+    Không gọi mạng. Trả về dict gồm số liệu và các dòng kết luận (conclusion)."""
+    cfg = cfg or Config()
+    gap_s = cfg.chain_min_gap_hours * 3600.0
+    chain = select_chain(entries, gap_s, max(3, cfg.chain_max_snapshots))
+    out = {"chain_names": [n for n, _ in chain], "chain_len": len(chain),
+           "min_gap_hours": cfg.chain_min_gap_hours, "enough": len(chain) >= 3,
+           "accumulators": [], "groups": [], "bands": [], "window": None, "last": None,
+           "dist_warning": False, "dist_status": None, "accum_ok": False, "conclusion": [],
+           "price_drop_strong_pct": cfg.price_drop_strong_pct}
+    concl = out["conclusion"]
+    cur_complete = bool(entries) and entries[-1][1].get("complete") is True
+    if not chain:
+        out["dist_status"] = MSG_NO_DIST_PRICE + " (lần quét này chưa đủ dữ liệu)"
+        concl += ["Chưa đánh giá xu hướng: lần quét này chưa đủ dữ liệu (cần ảnh chụp ĐỦ).",
+                  out["dist_status"], MSG_REFERENCE]
+        out["current_complete"] = cur_complete
+        return out
+    names = [n for n, _ in chain]
+    snaps = [sn for _, sn in chain]
+    cur = snaps[-1]
+    supply = int(cur["supply_raw"])
+    dec = int(cur["decimals"])
+    ex = set(exclusions or ())
+    for sn in snaps:
+        ex.update(sn.get("excluded_owners", []))
+    suspect_pct = cfg.suspect_pct
+    ords = ordinary_view(snaps, ex, supply, suspect_pct)
+    totals = [sum(o.values()) for o in ords]
+    pct = lambda raw: pct_of_supply(raw, supply)  # noqa: E731
+    prices = [_to_float(sn.get("price_usd")) for sn in snaps]
+
+    # ----- Cảnh báo xả: ảnh giữ liền trước (cách >= min gap) -> ảnh hiện tại -----
+    if len(chain) >= 2:
+        prev = snaps[-2]
+        last = {"from": names[-2], "to": names[-1],
+                "seconds": (snapshot_time(cur) - snapshot_time(prev)).total_seconds(),
+                "net_pct": pct(totals[-1] - totals[-2]),
+                "price_prev": prices[-2], "price_cur": prices[-1],
+                "price_pct": price_change_pct(prices[-2], prices[-1]),
+                "supply_change_ui": ui_amount(int(cur["supply_raw"]) - int(prev["supply_raw"]), dec)}
+        out["last"] = last
+        if last["price_pct"] is None:
+            miss = "lần quét trước" if prices[-2] is None else "lần quét này"
+            out["dist_status"] = f"{MSG_NO_DIST_PRICE} ({miss} chưa có giá)"
+        elif last["price_pct"] >= cfg.dist_price_rise_pct and last["net_pct"] < cfg.dist_net_pct:
+            out["dist_warning"] = True
+            out["dist_status"] = MSG_DIST_WARN
+        else:
+            out["dist_status"] = "Không bật cảnh báo xả (giá chưa tăng đủ ngưỡng hoặc số dư ví thường không giảm ròng)."
+    else:
+        out["dist_status"] = (f"{MSG_NO_DIST_PRICE} (chưa có lần quét ĐỦ dữ liệu nào cách lần này "
+                              f"ít nhất {cfg.chain_min_gap_hours:g} giờ)")
+
+    # ----- Cả cửa sổ: ảnh cũ nhất trong chuỗi -> ảnh hiện tại -----
+    window = {"from": names[0], "to": names[-1],
+              "seconds": (snapshot_time(cur) - snapshot_time(snaps[0])).total_seconds(),
+              "net_pct": pct(totals[-1] - totals[0]),
+              "price_start": prices[0], "price_cur": prices[-1],
+              "price_pct": price_change_pct(prices[0], prices[-1]),
+              "priced_count": sum(1 for x in prices if x is not None and x > 0)}
+    out["window"] = window
+
+    # ----- Nhóm hạng theo ví đang đứng hạng đó ở ảnh hiện tại -----
+    ranks_now = holder_ranks(ords[-1])
+    ranks_start = holder_ranks(ords[0])
+    members = {b: [w for w, r in ranks_now.items() if b[0] <= r <= b[1]] for b in RANK_BANDS}
+    members["above"] = [w for w, r in ranks_now.items() if r > RANK_BANDS[-1][1]]
+    for key in list(RANK_BANDS) + ["above"]:
+        series = [sum(o.get(w, 0) for w in members[key]) for o in ords]
+        label = f"hạng {key[0]}–{key[1]}" if key != "above" else f"hạng trên {RANK_BANDS[-1][1]}"
+        out["bands"].append({"label": label, "count": len(members[key]), "series_raw": series,
+                             "series_pct": [pct(x) for x in series],
+                             "rising": key != "above" and rose_gradually(series)})
+    gone = [sum(v for w, v in o.items() if w not in ranks_now) for o in ords]
+    out["gone_series_pct"] = [pct(x) for x in gone]
+
+    # ----- Ví gom dần -----
+    accs = []
+    for w, r in ranks_now.items():
+        series = [o.get(w, 0) for o in ords]
+        if rose_gradually(series):
+            accs.append({"wallet": w, "rank_current": r, "rank_start": ranks_start.get(w),
+                         "start": ui_amount(series[0], dec), "current": ui_amount(series[-1], dec),
+                         "diff": ui_amount(series[-1] - series[0], dec),
+                         "pct_supply_diff": pct(series[-1] - series[0]),
+                         "pct_supply_current": pct(series[-1]),
+                         "pattern": tuple(b > a for a, b in zip(series, series[1:]))})
+    accs.sort(key=lambda a: (-a["pct_supply_diff"], a["wallet"]))
+    out["accumulator_count"] = len(accs)
+    out["accumulators"] = accs[:cfg.top_n]
+    by_pat = {}
+    for a in accs:
+        by_pat.setdefault(a["pattern"], []).append(a)
+    out["groups"] = sorted(
+        ({"pattern": pat, "count": len(v), "pct_supply_diff": sum(a["pct_supply_diff"] for a in v)}
+         for pat, v in by_pat.items() if len(v) >= 2),
+        key=lambda g: -g["pct_supply_diff"])
+
+    # ----- Kết luận -----
+    span = format_gap(window["seconds"])
+    if not out["enough"]:
+        concl.append(f"Chưa đủ lần quét để xét gom dần: cần ít nhất 3 ảnh chụp ĐỦ dữ liệu, cách nhau ít nhất "
+                     f"{cfg.chain_min_gap_hours:g} giờ (2 khoảng); hiện có {len(chain)}. Chưa kết luận.")
+    if out["dist_warning"]:
+        concl.append(MSG_DIST_WARN)
+    elif out["dist_status"]:
+        concl.append(out["dist_status"])
+    if out["enough"]:
+        signal = bool(accs) or any(b["rising"] for b in out["bands"])
+        net_negative = window["net_pct"] < 0 or (out["last"] and out["last"]["net_pct"] < 0)
+        pc = window["price_pct"]
+        if out["dist_warning"]:
+            concl.append("Không đưa nhận định gom vì đang có cảnh báo xả.")
+        elif net_negative:
+            concl.append("Số dư các ví thường đang giảm ròng, nên không đưa nhận định gom"
+                         + (" dù có vài ví riêng lẻ tăng số dư." if signal else "."))
+        elif not signal:
+            concl.append("Chưa thấy ví hoặc nhóm hạng nào tăng số dư qua ít nhất 2 khoảng.")
+        elif pc is None:
+            concl.append(f"Có ví hoặc nhóm tăng số dư qua nhiều lần quét, nhưng {MSG_NO_OLD_PRICE}.")
+        elif pc > cfg.accum_max_price_rise_pct:
+            concl.append(f"Có ví hoặc nhóm tăng số dư, nhưng giá đã tăng {pc:+.1f}% trong {span} "
+                         f"(trên ngưỡng +{cfg.accum_max_price_rise_pct:g}%).")
+        else:
+            out["accum_ok"] = True
+            extra = ", giá đã giảm mạnh" if pc <= -cfg.price_drop_strong_pct else ""
+            concl.append(f"{MSG_ACCUM[0].upper()}{MSG_ACCUM[1:]} (giá {pc:+.1f}% trong {span}{extra}).")
+    concl.append(MSG_REFERENCE)
+    out["current_complete"] = cur_complete
+    return out
+
+
+def _fmt_price(x):
+    if x is None:
+        return "chưa có"
+    return f"${x:.8g}"
+
+
+def trend_lines(item, symbol):
+    """Khối [XU HƯỚNG NHIỀU LẦN QUÉT] trong file xuất."""
+    tr = item.get("trend")
+    if not tr:
+        return []
+    lines = [f"  [XU HƯỚNG NHIỀU LẦN QUÉT - ảnh chụp ĐỦ, cách nhau >= {tr['min_gap_hours']:g} giờ]:"]
+    names = tr["chain_names"]
+    if names:
+        lines.append(f"  - Chuỗi {len(names)} ảnh chụp: " + " -> ".join(pretty_stamp(n) for n in names))
+    w = tr.get("window")
+    if w:
+        span = format_gap(w["seconds"])
+        price = (f"{w['price_pct']:+.2f}%" if w["price_pct"] is not None else MSG_NO_OLD_PRICE)
+        if w["price_pct"] is not None and w["price_pct"] <= -_cfg_drop(tr):
+            price += " (giá đã giảm mạnh)"
+        lines.append(f"  - Cả cửa sổ {pretty_stamp(w['from'])} -> {pretty_stamp(w['to'])} ({span}): "
+                     f"giá {_fmt_price(w['price_start'])} -> {_fmt_price(w['price_cur'])}, thay đổi {price}; "
+                     f"chênh lệch ví thường {w['net_pct']:+.4f}% supply")
+    last = tr.get("last")
+    if last:
+        price = f"{last['price_pct']:+.2f}%" if last["price_pct"] is not None else "chưa có"
+        lines.append(f"  - Khoảng mới nhất {pretty_stamp(last['from'])} -> {pretty_stamp(last['to'])} "
+                     f"({format_gap(last['seconds'])}): thay đổi giá {price}; "
+                     f"chênh lệch ví thường {last['net_pct']:+.4f}% supply")
+        if abs(last["supply_change_ui"]) >= 0.5:
+            lines.append(f"  - Tổng cung đổi {last['supply_change_ui']:+,.2f} {symbol} trong khoảng này "
+                         "(đốt hoặc phát thêm token)")
+    if tr.get("bands"):
+        lines.append("  - Theo nhóm hạng (ví đang đứng hạng đó ở lần quét này; số dư của CHÍNH các ví đó "
+                     "ở các lần trước, không xếp hạng lại; chỉ tính ví thường, đã bỏ ví pool/hạ tầng và ví nghi pool/CEX):")
+        for b in tr["bands"]:
+            seq = " -> ".join(f"{x:.4f}%" for x in b["series_pct"])
+            tag = "  [tăng qua >= 2 khoảng]" if b["rising"] else ""
+            lines.append(f"    {b['label']} ({b['count']} ví): {seq}{tag}")
+        seq = " -> ".join(f"{x:.4f}%" for x in tr["gone_series_pct"])
+        lines.append(f"    ví không còn là ví thường đang giữ ở lần này (đã rời): {seq}")
+    if tr.get("enough"):
+        lines.append(f"  - Ví tăng số dư dần (gom dần: tăng ở >= 2 khoảng, khoảng mới nhất cũng tăng, "
+                     f"cao hơn đầu chuỗi): {tr.get('accumulator_count', 0)} ví")
+        for a in tr["accumulators"]:
+            start_rank = f"#{a['rank_start']}" if a["rank_start"] else "chưa giữ"
+            lines.append(f"    Ví: {a['wallet']} | hạng nay #{a['rank_current']} (đầu chuỗi {start_rank}) | "
+                         f"{a['start']:,.2f} -> {a['current']:,.2f} {symbol} ({a['pct_supply_diff']:+.4f}% supply)")
+            lines.append(f"    Soi ví: https://solscan.io/account/{a['wallet']}")
+        for g in tr["groups"]:
+            pat = "".join("↑" if x else "·" for x in g["pattern"])
+            lines.append(f"    Nhóm {g['count']} ví cùng tăng ở các khoảng {pat}: "
+                         f"{g['pct_supply_diff']:+.4f}% supply")
+        if tr["groups"]:
+            lines.append(f"    {MSG_SPLIT}")
+    lines.append("  - NHẬN ĐỊNH:")
+    lines += [f"    {c}" for c in tr["conclusion"]]
+    lines.append(f"    {MSG_NOT_BUY}")
+    lines.append("")
+    return lines
+
+
+def _cfg_drop(tr):
+    return tr.get("price_drop_strong_pct", 30.0)
+
+
+# ============================================================
 # Quy trình cho một token
 # ============================================================
 def process_token(session, cfg, symbol, mint, counter, now=None):
-    """Quét một token. Trả về dict kết quả để xuất file, hoặc None nếu chưa có gì để so sánh."""
+    """Quét một token. Trả về dict kết quả để xuất file (kể cả khi không ví nào đổi số dư).
+    Trả về None nếu chưa có mốc trước để so sánh hoặc quét lỗi."""
     print(f"\n--> Đang quét {symbol} ({mint[:6]}...{mint[-4:]})")
     token_dir = cfg.data_dir / safe_name(symbol)
     try:
@@ -914,8 +1301,11 @@ def process_token(session, cfg, symbol, mint, counter, now=None):
         print("   Sẽ KHÔNG xếp hạng gom/xả. Tăng MAX_PAGES trong .env nếu muốn quét đủ "
               "(công thức và ví dụ EXAMPLE: xem README).")
 
-    exclusions, creators = build_exclusions(session, cfg, mint)
-    snap = build_snapshot(mint, accounts, complete, supply_raw, decimals, exclusions, pages)
+    price = empty_price()
+    exclusions, creators = build_exclusions(session, cfg, mint, price)
+    if price["price_usd"] is None:
+        print(f"   ⚠️ [{symbol}] Không lấy được giá DexScreener - lưu giá trống, ảnh chụp holder vẫn lưu.")
+    snap = build_snapshot(mint, accounts, complete, supply_raw, decimals, exclusions, pages, price, now)
     prev, prev_name = load_last_valid_snapshot(token_dir, cfg.min_valid_holders)
 
     ok, reason = check_new_snapshot(snap, prev, cfg)
@@ -934,15 +1324,18 @@ def process_token(session, cfg, symbol, mint, counter, now=None):
 
     result = compare_snapshots(snap, prev, exclusions, creators, cfg)
     result.update({"symbol": symbol, "mint": mint,
-                   "time_current": cur_name, "time_previous": prev_name})
+                   "time_current": cur_name, "time_previous": prev_name,
+                   "price_current": snap.get("price_usd"), "price_previous": prev.get("price_usd")})
+    result["trend"] = analyze_trend(load_chain_entries(token_dir, cur_name, cfg.min_valid_holders),
+                                    exclusions, cfg)
     if not result["cur_complete"] or not result["prev_complete"]:
         print(f"⚠️⚠️ [{symbol}] CẢNH BÁO: một hoặc cả hai mốc chưa đủ dữ liệu "
               f"(lần trước: {'ĐỦ' if result['prev_complete'] else 'CHƯA ĐỦ'}, "
               f"lần này: {'ĐỦ' if result['cur_complete'] else 'CHƯA ĐỦ'}).")
         print("   Mọi thay đổi số dư chỉ được đưa vào mục KHÔNG RÕ (độ tin cậy thấp), không xếp hạng.")
     if not result["changed_count"] and not result["unknown_count"]:
-        print(f"[{symbol}] Không có biến động số dư so với mốc {prev_name}.")
-        return None
+        print(f"[{symbol}] Không có ví nào đổi số dư so với mốc {prev_name}. "
+              "Vẫn xuất báo cáo để có khối xu hướng nhiều lần quét, giá và nhận định.")
     return result
 
 
@@ -1026,6 +1419,13 @@ def summary_lines(item, symbol):
     return lines
 
 
+def price_header_lines(item):
+    if "price_current" not in item and "price_previous" not in item:
+        return []
+    return [f"Giá DexScreener (cặp baseToken có thanh khoản lớn nhất): lần trước {_fmt_price(item.get('price_previous'))} | "
+            f"lần này {_fmt_price(item.get('price_current'))}"]
+
+
 def _fmt_row_lines(w, symbol, verb):
     notes = f"  [{'; '.join(w['notes'])}]" if w["notes"] else ""
     tag_new = "  🔥 [VÍ MỚI - lần đầu xuất hiện trong dữ liệu ĐỦ]" if w["status"] == "moi" else ""
@@ -1037,9 +1437,21 @@ def _fmt_row_lines(w, symbol, verb):
         f"    {verb}: {w['diff']:+,.2f} {symbol} ({w['pct_supply_diff']:+.4f}% supply) "
         f"| Trước: {w['prev']:,.2f} -> Nay: {w['current']:,.2f} "
         f"({w['pct_supply_current']:.4f}% supply)",
+        *_rank_line(w),
         f"    Soi ví: https://solscan.io/account/{w['wallet']}",
         "",
     ]
+
+
+def _rank_line(w):
+    """'Hạng nắm giữ: nay #46 (lần trước #5645)'. Hạng chỉ tính trong ví thường (xem holder_ranks)."""
+    if "rank_current" not in w and "rank_previous" not in w:
+        return []
+    if w.get("suspect"):
+        return ["    Hạng nắm giữ: không xếp hạng (ví nghi pool/CEX)"]
+    now = f"#{w['rank_current']}" if w.get("rank_current") else "không còn giữ"
+    before = f"#{w['rank_previous']}" if w.get("rank_previous") else "chưa giữ"
+    return [f"    Hạng nắm giữ (trong ví thường): nay {now} (lần trước {before})"]
 
 
 UNKNOWN_LABELS = {
@@ -1083,8 +1495,10 @@ def render_export(results, stamp):
             *gap_lines(item),
             f"Dữ liệu lần trước: {'ĐỦ' if item['prev_complete'] else 'CHƯA ĐỦ'} | "
             f"lần này: {'ĐỦ' if item['cur_complete'] else 'CHƯA ĐỦ'}",
+            *price_header_lines(item),
             "----------------------------------------------------", "",
             *summary_lines(item, symbol),
+            *trend_lines(item, symbol),
             "  [TOP VÍ GOM MẠNH (ACCUMULATING)]:",
         ]
         if not item.get("cur_complete") or not item.get("prev_complete"):
@@ -1148,7 +1562,8 @@ def export_wallets_to_file(results, cfg, now=None):
 # ============================================================
 def compact_for_ai(results):
     """Rút gọn dữ liệu gửi cho AI: địa chỉ ví công khai + % supply, tổng kết (tong_ket),
-    khoảng cách giữa hai lần quét (khoang_cach_giay), và nhóm nghi pool/CEX
+    khoảng cách giữa hai lần quét (khoang_cach_giay), nhận định nhiều lần quét
+    (nhan_dinh_nhieu_lan_quet - chỉ là câu chữ tổng hợp, không có ví), và nhóm nghi pool/CEX
     (nghi_pool_cex_khong_xep_hang — không phải gom/xả). Không gửi khóa, đường dẫn hay dữ liệu cá nhân."""
     out = []
     for r in results:
@@ -1162,7 +1577,8 @@ def compact_for_ai(results):
                     "khoang_cach_giay": r.get("gap_seconds"),
                     "tong_ket": r.get("summary"),
                     "top_gom": cut(r["top_accumulating"]), "top_xa": cut(r["top_distributing"]),
-                    "nghi_pool_cex_khong_xep_hang": cut(r.get("suspects", []))})
+                    "nghi_pool_cex_khong_xep_hang": cut(r.get("suspects", [])),
+                    "nhan_dinh_nhieu_lan_quet": (r.get("trend") or {}).get("conclusion", [])})
     return out
 
 
@@ -1177,7 +1593,8 @@ def build_ai_prompt(results, lang=DEFAULT_AI_LANG):
             "these are NOT accumulation or distribution (pool/exchange movements mostly reflect other "
             "people trading, and may be missed or mislabeled); 'tong_ket' is the total over every wallet "
             "whose balance changed, not just the top; 'khoang_cach_giay' is the number of seconds "
-            "between the two scans.\n"
+            "between the two scans; 'nhan_dinh_nhieu_lan_quet' are the program's multi-scan notes "
+            "(balance rises only, not confirmed buys; reference only).\n"
             "IMPORTANT: this is NOT a buy or sell signal and you must NOT predict prices. "
             "One owner may split funds across many wallets. "
             "If a scan's data is incomplete, a 'new' wallet may not really be new.\n"
@@ -1194,7 +1611,9 @@ def build_ai_prompt(results, lang=DEFAULT_AI_LANG):
         "'nghi_pool_cex_khong_xep_hang' là ví nghi pool/CEX/PDA — đây KHÔNG phải gom hay xả "
         "(biến động của pool/sàn chủ yếu phản ánh người khác mua bán, có thể còn sót hoặc gắn nhầm); "
         "'tong_ket' là tổng mọi ví đổi số dư, không chỉ top; "
-        "'khoang_cach_giay' là số giây giữa hai lần quét.\n"
+        "'khoang_cach_giay' là số giây giữa hai lần quét; "
+        "'nhan_dinh_nhieu_lan_quet' là nhận định của chương trình qua nhiều lần quét "
+        "(chỉ là số dư tăng, không phải đã mua; chỉ để tham khảo).\n"
         "QUAN TRỌNG: đây KHÔNG phải tín hiệu mua hay bán và KHÔNG được dự đoán giá. "
         "Một chủ ví có thể chia nhỏ tiền ra nhiều ví. "
         "Nếu dữ liệu một lần chưa đầy đủ thì ví 'mới' chưa chắc là mới.\n"
@@ -1344,6 +1763,8 @@ def build_console_summary(results, top=3):
                              f"{w['pct_supply_diff']:+.4f}% supply")
         if r.get("suspect_count"):
             lines.append(f"   ({r['suspect_count']} ví nghi pool/CEX được tách riêng trong file)")
+        for c in (r.get("trend") or {}).get("conclusion", []):
+            lines.append(f"   Nhận định: {c}")
         if r.get("unknown_count"):
             lines.append(f"   ({r['unknown_count']} ví không rõ vì dữ liệu chưa đủ)")
     return "\n".join(lines)
@@ -1366,6 +1787,8 @@ def build_telegram_text(results):
                 lines.append(f"{title}: {w['wallet']}{new} {w['pct_supply_diff']:+.4f}% supply{note}")
         if r["unknown_count"]:
             lines.append(f"({r['unknown_count']} ví không rõ vì dữ liệu chưa đủ)")
+        for c in (r.get("trend") or {}).get("conclusion", []):
+            lines.append(f"Nhận định: {c}")
     return "\n".join(lines)
 
 

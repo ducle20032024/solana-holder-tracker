@@ -5,14 +5,17 @@ The report formatter only produces Vietnamese text. docs/sample-output.en.png is
 render with an English reading guide (glossary) added BELOW the terminal area. The glossary is
 hand-written documentation: it is not program output and not output of any AI model.
 
-The input is a small SYNTHETIC fixture ("example data"): made-up wallet addresses and balances,
-the placeholder mint from tokens.example.json. No network, no API key, no personal data.
+The input is a small SYNTHETIC fixture ("example data"): made-up wallet addresses, balances and
+DexScreener-style prices (four made-up scans, 6 hours apart, so the report also shows the price line and
+the multi-scan trend block), the placeholder mint from tokens.example.json. No network, no API key,
+no personal data. The version printed in the sample is ht.VERSION.
 
     pip install pillow
     python tools/make_demo.py
 """
 import hashlib
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -54,22 +57,54 @@ def tok(n):
     return int(n * 10 ** DEC)
 
 
-def snap(holders, complete=True):
-    return {"holders": {k: str(tok(v)) for k, v in holders.items()}, "complete": complete,
-            "supply_raw": str(SUPPLY), "decimals": DEC, "excluded_owners": []}
+TZ = timezone(timedelta(hours=7))
+# Four synthetic scans, 6 hours apart (>= CHAIN_MIN_GAP_HOURS), made-up DexScreener prices in USD.
+SCAN_TIMES = [datetime(2025, 12, 31, 21, 0, 0, tzinfo=TZ), datetime(2026, 1, 1, 3, 0, 0, tzinfo=TZ),
+              datetime(2026, 1, 1, 9, 0, 0, tzinfo=TZ), datetime(2026, 1, 1, 15, 0, 0, tzinfo=TZ)]
+SCAN_PRICES = [0.00100, 0.00101, 0.00103, 0.00104]
+
+
+def stamp_name(t):
+    return t.strftime("%Y-%m-%d_%H-%M-%S%z")
+
+
+def snap(holders, when=None, price=None, complete=True):
+    s = {"holders": {k: str(tok(v)) for k, v in holders.items()}, "complete": complete,
+         "supply_raw": str(SUPPLY), "decimals": DEC, "excluded_owners": []}
+    if when is not None:
+        s["timestamp_utc"] = when.astimezone(timezone.utc).isoformat()
+    if price is not None:
+        s["price_usd"] = price
+    return s
+
+
+def build_chain(w):
+    """Four synthetic snapshots, oldest -> newest. Wallet 1 grows scan after scan, wallet 3 shrinks."""
+    sets = [
+        {w[1]: 3_000_000, w[2]: 11_000_000, w[3]: 34_000_000, w[4]: 26_000_000, w[5]: 3_000_000,
+         w[6]: 1_000_000, RAYDIUM_AUTHORITY: 64_000_000},
+        {w[1]: 5_500_000, w[2]: 11_500_000, w[3]: 32_000_000, w[4]: 25_500_000, w[5]: 3_000_000,
+         w[6]: 1_000_000, RAYDIUM_AUTHORITY: 62_000_000},
+        {w[1]: 8_000_000, w[2]: 12_000_000, w[3]: 30_000_000, w[4]: 25_000_000, w[5]: 3_000_000,
+         w[6]: 1_000_000, RAYDIUM_AUTHORITY: 60_000_000},
+        {w[1]: 19_500_000, w[2]: 14_200_000, w[3]: 18_000_000, w[4]: 21_000_000, w[5]: 3_000_000,
+         w[7]: 9_000_000, w[8]: 2_500_000, RAYDIUM_AUTHORITY: 52_000_000},
+    ]
+    return [snap(h, t, p) for h, t, p in zip(sets, SCAN_TIMES, SCAN_PRICES)]
 
 
 def build_results():
     w = {n: fake_wallet(n) for n in range(1, 10)}
-    prev = snap({w[1]: 8_000_000, w[2]: 12_000_000, w[3]: 30_000_000, w[4]: 25_000_000,
-                 w[5]: 3_000_000, w[6]: 1_000_000, RAYDIUM_AUTHORITY: 60_000_000})
-    cur = snap({w[1]: 19_500_000, w[2]: 14_200_000, w[3]: 18_000_000, w[4]: 21_000_000,
-                w[5]: 3_000_000, w[7]: 9_000_000, w[8]: 2_500_000, RAYDIUM_AUTHORITY: 52_000_000})
+    chain = build_chain(w)
+    prev, cur = chain[-2], chain[-1]
     cfg = ht.Config()
     cfg.top_n = 2
     res = ht.compare_snapshots(cur, prev, set(), {}, cfg)
+    names = [stamp_name(t) for t in SCAN_TIMES]
     res.update({"symbol": "DEMO", "mint": MINT,
-                "time_previous": "2026-01-01_09-00-00+0700", "time_current": "2026-01-01_15-00-00+0700"})
+                "time_previous": names[-2], "time_current": names[-1],
+                "price_current": cur["price_usd"], "price_previous": prev["price_usd"]})
+    res["trend"] = ht.analyze_trend(list(zip(names, chain)), set(), cfg)
     return [res]
 
 
@@ -148,6 +183,11 @@ GLOSSARY = [
     ("Soi ví", "Inspect wallet (Solscan link)"),
     ("NGHI POOL/CEX/PDA", "Suspected pool / exchange / program-derived address - listed separately, never ranked"),
     ("Giảm", "Decrease"),
+    ("Giá DexScreener", "DexScreener price (USD): previous scan | this scan"),
+    ("XU HƯỚNG NHIỀU LẦN QUÉT", "MULTI-SCAN TREND - complete snapshots at least 2 h apart"),
+    ("Theo nhóm hạng", "By rank band: the same wallets' balances in earlier scans"),
+    ("Ví tăng số dư dần", "Wallets whose balance rose gradually over several scans"),
+    ("NHẬN ĐỊNH", "CONCLUSIONS - cautious, reference only, not a buy signal"),
 ]
 EN_TITLE = "English reading guide (added outside the program's output)"
 EN_NOTE = ("The terminal text above is the program's real report, which is Vietnamese. This glossary is hand-written "
