@@ -1,2 +1,4 @@
 requests>=2.31
 python-dotenv>=1.0
+# v1.4.0: đọc dữ liệu công khai của GMGN (GMGN chặn requests thường). Thiếu gói này thì phần nhóm ví ghi "chưa đủ dữ liệu".
+curl_cffi>=0.7

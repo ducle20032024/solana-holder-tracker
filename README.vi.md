@@ -30,7 +30,65 @@ Danh sách holder thô vừa dài vừa nhiễu. Pool và vault trông như "cá
 - **Xu hướng qua nhiều lần quét, kèm giá.** Mỗi ảnh chụp mới lưu thêm giá DexScreener (`priceUsd` của cặp có `liquidity.usd` lớn nhất trong các cặp mà token này là `baseToken`; cặp mà token nằm phía quote bị bỏ qua vì `priceUsd` của cặp đó là giá của token kia; kèm địa chỉ cặp; DexScreener lỗi thì giá để trống, ảnh chụp holder vẫn lưu). Báo cáo thêm một khối nhiều lần quét, chỉ dùng ảnh chụp ĐỦ dữ liệu cách nhau ít nhất `CHAIN_MIN_GAP_HOURS` (ảnh sát hơn bị bỏ): tổng theo nhóm hạng (các ví đang đứng hạng 1–50, 51–70, 71–100 và trên 100 **ở lần này**, cùng số dư của chính các ví đó ở các lần trước), các ví tăng số dư dần (tăng ở ít nhất 2 khoảng, có khoảng mới nhất, và cao hơn đầu chuỗi; ví mới chỉ tính một lần tăng), nhóm ví cùng tăng ở cùng các lần quét (vẫn có thể là một người chia nhiều ví), và thay đổi giá của cả cửa sổ kèm khoảng thời gian. Nếu không ví nào đổi số dư so với lần quét trước, báo cáo vẫn được ghi (khối xu hướng, dòng giá và nhận định) miễn là đã có lần quét trước; chỉ lần quét đầu tiên, chưa có gì để so, thì không ra báo cáo.
 - **Kết luận thận trọng.** Dòng "có ví hoặc nhóm đang tăng số dư, giá chưa tăng nhiều" chỉ hiện khi có ít nhất 3 ảnh chụp như trên, có ví tăng dần hoặc nhóm hạng tăng, giá thay đổi ≤ `ACCUM_MAX_PRICE_RISE_PCT`, và số dư ví thường không giảm ròng. Giá giảm từ `PRICE_DROP_STRONG_PCT` trở lên được ghi "giá đã giảm mạnh". Ảnh chụp cũ không có giá và DexScreener không trả giá quá khứ, nên khi chưa có hai ảnh chụp có giá, báo cáo ghi chưa biết giá đã tăng hay chưa. Riêng: nếu giá tăng từ `DIST_PRICE_RISE_PCT` trở lên so với lần quét được giữ liền trước mà chênh lệch ròng ví thường dưới `DIST_NET_PCT`, báo cáo cảnh báo "Giá đang tăng nhưng số dư các ví thường đang giảm, có thể đang bị xả." (không khẳng định là bán). Số dư tăng có thể là nhận chuyển từ ví khác, chương trình không đọc giao dịch. Chỉ để tham khảo, không phải tín hiệu mua.
 - **Lọc pool và vault theo từng token.** Pool và vault được nhận diện động (cặp trên DexScreener, tài khoản đã biết của RugCheck, địa chỉ PDA, cộng file `exclude_wallets.txt` tuỳ chọn). Ví chỉ trông giống pool (địa chỉ PDA, hoặc giữ trên `SUSPECT_PCT` tổng cung) được liệt kê ở mục riêng và không bao giờ bị xếp hạng là ví gom/xả. Không có danh sách ví sàn viết cứng trong code.
+- **Ai thật sự đang cầm coin (v1.4.0).** Bỏ ví pool, bonding curve và ví sàn/dịch vụ rồi tính lại % top ví thật đang cầm; gom các ví cùng chủ (cùng nguồn nạp SOL, vào cùng một giây, liên quan ví tạo token); xem nhóm đang gom hay xả và lịch sử của nhóm; tách **dev% và bundle%**; ra **một dòng kết luận Đỏ / Vàng / Chưa thấy cờ đỏ** kèm lý do. Xem mục bên dưới.
 - **Tóm tắt và thông báo tuỳ chọn.** Sau khi so sánh, bạn có thể nhờ **Grok (xAI)** hoặc Gemini viết bản tóm tắt ngắn, dễ đọc, và tuỳ chọn gửi báo cáo sang Telegram. Mỗi lần chạy cũng in ước lượng credit Helius trước và sau.
+
+## Ai thật sự đang cầm coin (v1.4.0)
+
+Mục đích: bớt "mua mù". Biết ai đang gom chưa đủ, phải biết những ví đang gom có phải **cùng một chủ** (dev, team, bundle) hay không. Khối này nằm trong mỗi báo cáo, ngay dưới phần tổng kết, và có một dòng **KẾT LUẬN NHANH** ở đầu mỗi token. Lần quét đầu tiên cũng in kết luận ra màn hình (chưa có phần gom/xả vì chưa có gì để so).
+
+**1. Ví thật.** Bỏ khỏi danh sách: ví pool/hạ tầng (DexScreener, RugCheck, `exclude_wallets.txt`), địa chỉ PDA (pool, bonding curve), ví sàn/dịch vụ trong **file nhãn của bạn**, và ví GMGN đánh dấu là pool. Báo cáo ghi **số ví đã loại** và top 10 ví thật cầm bao nhiêu % (kèm con số nếu tính cả pool/sàn để so). *Giả định:* với GMGN, `addr_type == 2` hoặc ví có tên sàn (`exchange`) được coi là pool. Đây là cách đọc dữ liệu GMGN, không phải tài liệu chính thức; nếu GMGN đổi nghĩa trường này thì số ví bị loại sẽ lệch (nên nhìn số ví đã loại trong báo cáo).
+
+**2. Nhóm cùng chủ** (xét `GROUP_TOP_K` ví thật lớn nhất, lần này và lần trước, cộng ví tạo token / ví dev còn giữ coin dù nằm ngoài top):
+- **Cùng nguồn nạp SOL đầu tiên**, hoặc ví này nạp SOL cho ví kia. Bỏ nguồn có tên trên GMGN (thường là sàn), nguồn nằm trong file nhãn, và nguồn nạp cho hơn `FUNDER_MAX_WALLETS` (mặc định 8) ví top (giống sàn/router).
+- **Vào cùng lúc**: ít nhất `BUNDLE_MIN_WALLETS` ví bắt đầu giữ trong cùng `BUNDLE_WINDOW_SECONDS` giây, và chỉ xét trong `BUNDLE_FIRST_SECONDS` giây đầu (tính từ ví giữ sớm nhất mà GMGN thấy).
+- Nhóm gộp qua **từ 2 liên kết khác nhau** (A cùng nguồn với B, B cùng giây với C...) được ghi **"nhóm gộp gián tiếp"**, độ tin cậy thấp hơn.
+- Mỗi nhóm có % đang cầm và **đang gom / đang xả / đứng yên** (đổi ít nhất `GROUP_MOVE_PCT`% supply). **Chỉ so các ảnh chụp ĐỦ dữ liệu**; ví vắng trong ảnh chụp bị cắt không bao giờ bị coi là 0. Chưa có cặp ảnh đủ thì ghi **"chưa rõ"**.
+
+**Dev% và bundle% tách riêng** (nhãn của một ví lẻ không "nhuộm" cả cụm):
+- **Dev%**: ví tạo token (RugCheck), ví được ví tạo token nạp SOL, ví nằm trong `dev_wallets.json` của dev-tracer (nếu đặt `DEV_TRACER_DIR`).
+- **Bundle%**: từng ví **riêng lẻ** có nhãn GMGN bundler/sniper hoặc nằm trong nhóm "vào cùng lúc", và chỉ tính khi **vào trong `BUNDLE_FIRST_SECONDS` giây đầu (mặc định 30) VÀ còn cầm ≥ `BUNDLE_MIN_HOLD_PCT`% supply (mặc định 0.2)**. Ví nhãn GMGN dev/insider (không phải dev thật) cũng tính vào bundle với điều kiện còn cầm đủ. Nhãn bundler của GMGN khá rộng, nên đây vẫn là con số tham khảo.
+
+**3. Lịch sử nhóm (bản nhẹ).** Với `TRACK_MAX_GROUPS` nhóm lớn nhất, tra tối đa `TRACK_WALLETS_PER_GROUP` ví mỗi nhóm và tổng cộng `TRACK_MAX_LOOKUPS` lần trên GMGN (lời/lỗ 30 ngày, tỷ lệ thắng, thời gian giữ; lưu đệm `TRACK_CACHE_HOURS` giờ). Thêm: ví đã gặp ở coin khác bạn từng quét (và đã bán sạch bao nhiêu lần), và danh sách ví dev của dev-tracer. Kết quả: *có lịch sử lời*, *có dấu hiệu chuyên xả*, *lịch sử lẫn lộn*, hoặc **chưa đủ dữ liệu** (ví mới tạo thường rơi vào đây; chương trình không đoán).
+
+**4. Kết luận** (lấy lý do nặng nhất). Dòng nào cũng kết thúc bằng "(tham khảo, không phải tín hiệu mua)":
+
+| Mức | Khi nào (mặc định, đổi trong `.env`) |
+|---|---|
+| 🔴 Đỏ | dev% ≥ `VERDICT_RED_DEV_PCT` (10%); hoặc dev+bundle ≥ `VERDICT_RED_DEVBUNDLE_PCT` (20%) **và** (có ≥ 2 lần quét ĐỦ dữ liệu **hoặc** dev% vượt ngưỡng); hoặc dev+bundle ≥ `VERDICT_YELLOW_DEVBUNDLE_PCT` (10%) mà đang xả; hoặc **bất kỳ** nhóm cùng nguồn tiền nào cầm ≥ `VERDICT_RED_GROUP_PCT` (15%); hoặc top 10 ví thật ≥ `VERDICT_RED_TOP10_PCT` (50%); hoặc nhóm có dấu hiệu chuyên xả cầm ≥ `VERDICT_YELLOW_GROUP_PCT` (8%); hoặc giá tăng mà nhóm lớn đang xả |
+| 🟡 Vàng | dev% ≥ `VERDICT_YELLOW_DEV_PCT` (5%); dev+bundle ≥ 10%; nhóm lớn nhất ≥ 8%; top 10 ví thật ≥ `VERDICT_YELLOW_TOP10_PCT` (30%); có nhóm chuyên xả; có cảnh báo xả; GMGN không trả dữ liệu; lần quét chưa đủ dữ liệu. **Nếu dev+bundle ≥ 20% chỉ nhờ nhãn GMGN và mới có 1 lần quét đủ, kết luận tối đa là Vàng** và ghi "dựa trên nhãn GMGN" |
+| 🟢 Chưa thấy cờ đỏ | không dính điều nào ở trên. Đây **không** phải "an toàn" hay tín hiệu mua: chỉ là các kiểm tra trên chưa bắt được gì |
+
+Ví dụ: `🔴 Đỏ: Nhóm dev+bundle cầm 38.0% (dev 0.0%, bundle 38.0%), đang xả. (tham khảo, không phải tín hiệu mua)`
+
+**Dòng kết luận có gửi đi đâu không?** Dòng này nằm trong file báo cáo, màn hình và tin Telegram (nếu bạn bật Telegram). Nó **chỉ gửi sang Grok khi bạn đã bật Grok** (có `XAI_API_KEY` / `AI_PROVIDER=grok`), như phần tóm tắt AI; nó không chứa địa chỉ ví, chỉ có số % và lý do.
+
+**Nguồn dữ liệu và credit.** Nguồn chính là GMGN (công khai, **0 credit Helius**): một lần gọi danh sách holder mỗi token (cho nguồn nạp SOL, thời điểm bắt đầu giữ, nhãn bundler/sniper) và tối đa `TRACK_MAX_LOOKUPS` lần tra ví. GMGN chặn thư viện requests thường nên cần gói **`curl_cffi`** (đã có trong `requirements.txt`; kiểm bằng `python -c "import curl_cffi"`). Hiện **chưa kiểm trên Python 3.14**: nếu cài lỗi thì chương trình vẫn chạy, phần nhóm ví ghi "chưa đủ dữ liệu". **Ngắt mạch:** mỗi coin chỉ được gọi GMGN tối đa `GMGN_MAX_SECONDS` (60) giây; gặp HTTP 403/429 hoặc 2 lỗi liên tiếp là dừng. Helius chỉ dùng dự phòng khi GMGN thiếu nguồn nạp: tối đa `FUNDER_HELIUS_MAX` ví mỗi token, mỗi ví 2 credit, kết quả tốt lưu mãi, còn lỗi/không tìm thấy được nhớ `FUNDER_FAIL_TTL_HOURS` giờ (và Helius lỗi thì nghỉ cả đợt) nên không tốn lại mỗi lần quét. Ví có từ 1000 giao dịch trở lên thì không dò. Đặt `FUNDER_HELIUS_MAX=0` để không tốn thêm credit nào.
+
+**Bộ đệm** nằm trong `holder_data/` (đã git ignore): `holder_data/<KÝ_HIỆU>/groups_cache.json` (thông tin ví theo coin), `holder_data/_cache/funders.json` (nguồn nạp Helius), `holder_data/_cache/gmgn_wallets.json` (tra ví GMGN, `TRACK_CACHE_HOURS` giờ). Xoá thư mục `_cache` là tra lại từ đầu.
+
+**File nhãn của bạn** (không bao giờ lên GitHub): đặt file JSON vào thư mục `labels/` cạnh script (đã git ignore), hoặc trỏ `LABEL_FILES=đường/dẫn/a.json,đường/dẫn/b.json`, hoặc `DEV_TRACER_DIR=` tới thư mục dev-tracer để đọc `data/cex_wallets.json`, `data/custom_labels.json`, `labels/services.json` và `dev_wallets.json` (chỉ đọc). Nhận dạng `{"wallets": {...}}`, `{"labels": {...}}`, `{địa_chỉ: nhãn}` hoặc `[địa_chỉ, ...]`.
+
+**Giới hạn.** Nhóm chỉ là suy đoán: một người vẫn có thể dùng nhiều nguồn tiền khác nhau, và hai người lạ có thể rút từ cùng một ví trung gian. Lịch sử nhóm chỉ là 30 ngày gần nhất của vài ví. Chỉ để tham khảo, không phải tín hiệu mua.
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `GROUPS_ENABLED` | `1` | `0` = tắt cả khối này. |
+| `GMGN_ENABLED` | `1` | `0` = không gọi GMGN (thiếu dữ liệu nguồn tiền/bundle). |
+| `GMGN_MAX_SECONDS` | `60` | Tổng thời gian gọi GMGN tối đa cho mỗi coin (ngắt mạch). |
+| `GROUP_TOP_K` | `50` | Số ví thật lớn nhất được xét gom nhóm. |
+| `FUNDER_MAX_WALLETS` | `8` | Nguồn nạp cho hơn ngần này ví top thì bỏ (giống sàn/router). |
+| `BUNDLE_WINDOW_SECONDS` / `BUNDLE_MIN_WALLETS` | `1` / `3` | "Vào cùng lúc". |
+| `BUNDLE_FIRST_SECONDS` | `30` | Bundler/sniper chỉ tính nếu vào trong ngần này giây đầu. |
+| `BUNDLE_MIN_HOLD_PCT` | `0.2` | ... và còn cầm ít nhất ngần này % supply. |
+| `GROUP_MOVE_PCT` | `0.1` | Nhóm đổi từ ngần này % supply mới tính là gom/xả. |
+| `FUNDER_HELIUS_MAX` | `10` | Số ví tối đa dò nguồn nạp bằng Helius mỗi token (2 credit/ví). |
+| `FUNDER_FAIL_TTL_HOURS` | `24` | Nhớ lần dò Helius lỗi/không thấy bao lâu. |
+| `TRACK_MAX_GROUPS` / `TRACK_WALLETS_PER_GROUP` / `TRACK_MAX_LOOKUPS` | `5` / `3` / `12` | Giới hạn tra lịch sử trên GMGN. |
+| `TRACK_CACHE_HOURS` | `24` | Giữ kết quả tra ví bao lâu. |
+| `VERDICT_RED_DEV_PCT` / `VERDICT_YELLOW_DEV_PCT` | `10` / `5` | Ngưỡng dev% riêng. |
+| `VERDICT_*_DEVBUNDLE_PCT`, `_GROUP_PCT`, `_TOP10_PCT` | xem bảng trên | Các ngưỡng Đỏ/Vàng còn lại. |
+| `LABEL_FILES` / `DEV_TRACER_DIR` | để trống | File nhãn của bạn / thư mục dev-tracer (chỉ đọc). |
 
 ## Bắt đầu nhanh
 
@@ -123,7 +181,7 @@ Bộ test giả lập API này. Kho này chưa được chạy thử với khóa
 - **Chỉ để nghiên cứu, không phải lời khuyên đầu tư.** Một người có thể chia tiền ra nhiều ví, nên "ví mới đang gom" chưa chắc là người mới. Ảnh chụp là tại một thời điểm: mua rồi bán giữa hai lần chạy sẽ không thấy. Nhận diện pool/sàn chỉ là heuristic, có thể sót hoặc gắn nhầm.
 - Khóa API chỉ để trong `.env` (đã được git ignore). `.env.example` chỉ có chỗ trống. Một unit test quét kho mã để tìm chuỗi giống khóa.
 - Nếu bật AI, địa chỉ ví công khai và % tổng cung trong báo cáo sẽ được gửi sang nhà cung cấp đó (xAI hoặc Google). Đừng bật nếu bạn không muốn điều này.
-- Chương trình chỉ gọi dữ liệu blockchain công khai và các API công khai (Helius, DexScreener, RugCheck, và tuỳ chọn xAI, Google hoặc Telegram).
+- Chương trình chỉ gọi dữ liệu blockchain công khai và các API công khai (Helius, DexScreener, RugCheck, GMGN từ v1.4.0, và tuỳ chọn xAI, Google hoặc Telegram).
 - Nếu token có nhiều hơn `MAX_PAGES × 1000` token account, ảnh chụp bị cắt và chương trình **không xếp hạng**. Trang Helius không sắp theo số dư, nên ví có nhiều token account có thể bị đếm thiếu khi chạm trần; token Token-2022 có tính năng đặc biệt cũng có thể hành xử khác.
 - Công cụ không ký, không gửi giao dịch và không bao giờ cần private key hay seed phrase.
 
@@ -134,7 +192,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-Mọi lời gọi HTTP đều được giả lập: test chạy không cần mạng và không cần khóa. Trên cây mã này, bộ test cho **136 passed**.
+Mọi lời gọi HTTP đều được giả lập: test chạy không cần mạng và không cần khóa. Trên cây mã này, bộ test cho **185 passed**.
 
 CI nằm ở [`.github/workflows/tests.yml`](.github/workflows/tests.yml): chạy `ruff check .` và `pytest -q` trên Python **3.10** và **3.12**.
 

@@ -32,13 +32,14 @@ except ImportError:  # pragma: no cover
     load_dotenv = None
 
 BASE_DIR = Path(__file__).resolve().parent
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 # ============================================================
 # Cấu hình (đọc từ môi trường / .env)
 # ============================================================
 HELIUS_CREDITS_PER_GETTOKENACCOUNTS = 10  # DAS API = 10 credit/lần gọi (docs Helius)
 HELIUS_CREDITS_PER_GETTOKENSUPPLY = 1     # RPC chuẩn = 1 credit/lần gọi
+HELIUS_CREDITS_PER_STANDARD_RPC = 1       # getSignaturesForAddress / getTransaction = 1 credit/lần (v1.4.0)
 
 # Grok (xAI): API tương thích OpenAI. Tên model mặc định lấy từ https://docs.x.ai/docs/models
 # ("For everything else, including code, use Grok 4.7"). Có thể đổi bằng biến XAI_MODEL.
@@ -129,6 +130,39 @@ class Config:
         self.price_drop_strong_pct = 30.0     # giá giảm từ 30% trở lên -> ghi "giá đã giảm mạnh"
         self.dist_price_rise_pct = 5.0        # cảnh báo xả: giá tăng >= 5% so với lần quét giữ trước
         self.dist_net_pct = 0.0               # cảnh báo xả: chênh lệch ròng ví thường < 0% supply
+        # --- v1.4.0: ai thật sự đang cầm coin (nhóm cùng chủ, lịch sử nhóm, kết luận Đỏ/Vàng/Xanh) ---
+        self.groups_enabled = True            # GROUPS_ENABLED=0 để tắt cả khối này
+        self.gmgn_enabled = True              # GMGN_ENABLED=0: không gọi GMGN (thiếu dữ liệu nguồn tiền/bundle)
+        self.group_top_k = 50                 # số ví thật lớn nhất được xét gom nhóm
+        self.funder_max_wallets = 8           # nguồn nạp SOL cho hơn ngần này ví top -> coi là sàn/router, bỏ
+        self.bundle_window_seconds = 1        # "vào cùng lúc" = bắt đầu giữ trong cùng khoảng giây này
+        self.bundle_min_wallets = 3           # ... và có ít nhất ngần này ví
+        self.group_move_pct = 0.1             # nhóm đổi >= 0.1% supply mới tính là đang gom / đang xả
+        self.funder_helius_max = 10           # tối đa số ví dò nguồn nạp bằng Helius mỗi token (2 credit/ví)
+        self.track_max_groups = 5             # số nhóm lớn nhất được tra lịch sử
+        self.track_wallets_per_group = 3      # số ví đại diện mỗi nhóm
+        self.track_max_lookups = 12           # tối đa số lần tra ví trên GMGN mỗi token
+        self.track_cache_hours = 24.0         # giữ kết quả tra ví trong bộ đệm bao lâu
+        self.track_min_trades = 3             # ví ít hơn ngần này lần mua+bán (30 ngày) -> chưa đủ dữ liệu
+        self.track_good_winrate = 0.5         # tỷ lệ thắng >= 50% và có lời -> ví "lời"
+        self.track_bad_winrate = 0.3          # tỷ lệ thắng < 30% và lỗ -> ví "lỗ"
+        self.track_fast_flip_seconds = 3600   # giữ trung bình < 1 giờ và bán >= mua -> "mua bán rất nhanh"
+        self.track_dump_exits = 2             # đã bán sạch ở >= 2 coin khác bạn từng quét -> dấu hiệu chuyên xả
+        self.bundle_first_seconds = 30.0      # bundler/sniper chỉ tính khi vào trong ngần này giây đầu (từ ví giữ sớm nhất)
+        self.bundle_min_hold_pct = 0.2        # ... và còn cầm >= ngần này % supply
+        self.gmgn_max_seconds = 60.0          # tổng thời gian gọi GMGN tối đa cho mỗi coin (ngắt mạch)
+        self.funder_fail_ttl_hours = 24.0     # nhớ lần dò nguồn nạp Helius thất bại/không thấy trong ngần này giờ
+        self.verdict_red_dev_pct = 10.0       # Đỏ: dev (tạo token / được dev nạp / dev-tracer) cầm >= 10%
+        self.verdict_yellow_dev_pct = 5.0     # Vàng: >= 5%
+        self.verdict_red_devbundle_pct = 20.0     # Đỏ: dev+bundle cầm >= 20% supply
+        self.verdict_yellow_devbundle_pct = 10.0  # Vàng: dev+bundle cầm >= 10%
+        self.verdict_red_group_pct = 15.0         # Đỏ: một nhóm cùng nguồn tiền cầm >= 15%
+        self.verdict_yellow_group_pct = 8.0       # Vàng: nhóm lớn nhất cầm >= 8% (và mức Đỏ cho nhóm chuyên xả)
+        self.verdict_red_top10_pct = 50.0         # Đỏ: top 10 ví thật cầm >= 50%
+        self.verdict_yellow_top10_pct = 30.0      # Vàng: top 10 ví thật cầm >= 30%
+        self.label_files = ""                 # LABEL_FILES: file nhãn ví sàn/dịch vụ của bạn (cách nhau bằng dấu phẩy)
+        self.dev_tracer_dir = ""              # DEV_TRACER_DIR: thư mục dev-tracer để đọc nhãn + dev_wallets.json (chỉ đọc)
+        self.labels_dir = BASE_DIR / "labels"
         self.tokens_file = BASE_DIR / "tokens.json"
         self.exclude_file = BASE_DIR / "exclude_wallets.txt"
         self.data_dir = BASE_DIR / "holder_data"
@@ -163,6 +197,32 @@ class Config:
         c.price_drop_strong_pct = abs(_env_float("PRICE_DROP_STRONG_PCT", 30.0))
         c.dist_price_rise_pct = _env_float("DIST_PRICE_RISE_PCT", 5.0)
         c.dist_net_pct = _env_float("DIST_NET_PCT", 0.0)
+        c.groups_enabled = os.environ.get("GROUPS_ENABLED", "1").strip() != "0"
+        c.gmgn_enabled = os.environ.get("GMGN_ENABLED", "1").strip() != "0"
+        c.group_top_k = max(5, _env_int("GROUP_TOP_K", 50))
+        c.funder_max_wallets = max(2, _env_int("FUNDER_MAX_WALLETS", 8))
+        c.bundle_window_seconds = max(0, _env_int("BUNDLE_WINDOW_SECONDS", 1))
+        c.bundle_min_wallets = max(2, _env_int("BUNDLE_MIN_WALLETS", 3))
+        c.group_move_pct = abs(_env_float("GROUP_MOVE_PCT", 0.1))
+        c.funder_helius_max = max(0, _env_int("FUNDER_HELIUS_MAX", 10))
+        c.track_max_groups = max(0, _env_int("TRACK_MAX_GROUPS", 5))
+        c.track_wallets_per_group = max(1, _env_int("TRACK_WALLETS_PER_GROUP", 3))
+        c.track_max_lookups = max(0, _env_int("TRACK_MAX_LOOKUPS", 12))
+        c.track_cache_hours = max(0.0, _env_float("TRACK_CACHE_HOURS", 24.0))
+        c.bundle_first_seconds = max(0.0, _env_float("BUNDLE_FIRST_SECONDS", 30.0))
+        c.bundle_min_hold_pct = max(0.0, _env_float("BUNDLE_MIN_HOLD_PCT", 0.2))
+        c.gmgn_max_seconds = max(5.0, _env_float("GMGN_MAX_SECONDS", 60.0))
+        c.funder_fail_ttl_hours = max(0.0, _env_float("FUNDER_FAIL_TTL_HOURS", 24.0))
+        c.verdict_red_dev_pct = _env_float("VERDICT_RED_DEV_PCT", 10.0)
+        c.verdict_yellow_dev_pct = _env_float("VERDICT_YELLOW_DEV_PCT", 5.0)
+        c.verdict_red_devbundle_pct = _env_float("VERDICT_RED_DEVBUNDLE_PCT", 20.0)
+        c.verdict_yellow_devbundle_pct = _env_float("VERDICT_YELLOW_DEVBUNDLE_PCT", 10.0)
+        c.verdict_red_group_pct = _env_float("VERDICT_RED_GROUP_PCT", 15.0)
+        c.verdict_yellow_group_pct = _env_float("VERDICT_YELLOW_GROUP_PCT", 8.0)
+        c.verdict_red_top10_pct = _env_float("VERDICT_RED_TOP10_PCT", 50.0)
+        c.verdict_yellow_top10_pct = _env_float("VERDICT_YELLOW_TOP10_PCT", 30.0)
+        c.label_files = os.environ.get("LABEL_FILES", "").strip()
+        c.dev_tracer_dir = os.environ.get("DEV_TRACER_DIR", "").strip()
         return c
 
 
@@ -470,11 +530,13 @@ class CreditCounter:
     def __init__(self):
         self.get_token_accounts_calls = 0
         self.get_token_supply_calls = 0
+        self.other_rpc_calls = 0  # v1.4.0: getSignaturesForAddress / getTransaction (dò nguồn nạp dự phòng)
 
     @property
     def credits(self):
         return (self.get_token_accounts_calls * HELIUS_CREDITS_PER_GETTOKENACCOUNTS
-                + self.get_token_supply_calls * HELIUS_CREDITS_PER_GETTOKENSUPPLY)
+                + self.get_token_supply_calls * HELIUS_CREDITS_PER_GETTOKENSUPPLY
+                + self.other_rpc_calls * HELIUS_CREDITS_PER_STANDARD_RPC)
 
 
 HELIUS_HOST = "mainnet.helius-rpc.com"
@@ -508,6 +570,8 @@ def helius_rpc(session, cfg, method, params, counter=None):
             counter.get_token_accounts_calls += 1
         elif method == "getTokenSupply":
             counter.get_token_supply_calls += 1
+        else:
+            counter.other_rpc_calls += 1
     try:
         data = resp.json()
     except ValueError:
@@ -1280,6 +1344,39 @@ def _cfg_drop(tr):
 
 
 # ============================================================
+# v1.4.0: ai thật sự đang cầm coin (xem holder_groups.py)
+# ============================================================
+def run_groups(session, cfg, symbol, mint, entries, exclusions, creators, counter=None, dist_warning=False,
+               getter=None):
+    """Nhóm cùng chủ + lịch sử nhóm + kết luận Đỏ/Vàng/Xanh. Không bao giờ làm hỏng lần quét:
+    lỗi gì cũng chỉ báo và trả None."""
+    if not getattr(cfg, "groups_enabled", True) or not entries:
+        return None
+    try:
+        import holder_groups as hg
+        g = hg.analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, counter, getter)
+        g["verdict"] = hg.verdict(g, cfg, dist_warning)
+        return g
+    except Exception as e:  # noqa: BLE001 - phần phụ, không được làm sập lần quét
+        print(f"   ⚠️ [{symbol}] Không phân tích được nhóm ví: {redact(e, cfg.helius_api_key)}")
+        return None
+
+
+def hg_console(g):
+    if not g:
+        return []
+    import holder_groups as hg
+    return hg.console_lines(g)
+
+
+def hg_report(g, symbol):
+    if not g:
+        return []
+    import holder_groups as hg
+    return hg.group_lines(g, symbol)
+
+
+# ============================================================
 # Quy trình cho một token
 # ============================================================
 def process_token(session, cfg, symbol, mint, counter, now=None):
@@ -1319,6 +1416,9 @@ def process_token(session, cfg, symbol, mint, counter, now=None):
     print(f"✅ [{symbol}] Đã lưu snapshot {cur_name}: {snap['holder_count']} ví, dữ liệu {state}.")
 
     if not prev:
+        g = run_groups(session, cfg, symbol, mint, [(cur_name, snap)], exclusions, creators, counter)
+        for line in hg_console(g):
+            print(f"   {line}")
         print(f"ℹ️ [{symbol}] Đây là mốc đầu tiên. Cần thêm 1 lần chạy nữa để đối soát.")
         return None
 
@@ -1326,8 +1426,10 @@ def process_token(session, cfg, symbol, mint, counter, now=None):
     result.update({"symbol": symbol, "mint": mint,
                    "time_current": cur_name, "time_previous": prev_name,
                    "price_current": snap.get("price_usd"), "price_previous": prev.get("price_usd")})
-    result["trend"] = analyze_trend(load_chain_entries(token_dir, cur_name, cfg.min_valid_holders),
-                                    exclusions, cfg)
+    entries = load_chain_entries(token_dir, cur_name, cfg.min_valid_holders)
+    result["trend"] = analyze_trend(entries, exclusions, cfg)
+    result["groups"] = run_groups(session, cfg, symbol, mint, entries, exclusions, creators, counter,
+                                  dist_warning=bool(result["trend"].get("dist_warning")))
     if not result["cur_complete"] or not result["prev_complete"]:
         print(f"⚠️⚠️ [{symbol}] CẢNH BÁO: một hoặc cả hai mốc chưa đủ dữ liệu "
               f"(lần trước: {'ĐỦ' if result['prev_complete'] else 'CHƯA ĐỦ'}, "
@@ -1496,8 +1598,11 @@ def render_export(results, stamp):
             f"Dữ liệu lần trước: {'ĐỦ' if item['prev_complete'] else 'CHƯA ĐỦ'} | "
             f"lần này: {'ĐỦ' if item['cur_complete'] else 'CHƯA ĐỦ'}",
             *price_header_lines(item),
+            *([f"KẾT LUẬN NHANH: {item['groups']['verdict']['line_ref']}"]
+              if (item.get("groups") or {}).get("verdict") else []),
             "----------------------------------------------------", "",
             *summary_lines(item, symbol),
+            *hg_report(item.get("groups"), symbol),
             *trend_lines(item, symbol),
             "  [TOP VÍ GOM MẠNH (ACCUMULATING)]:",
         ]
@@ -1578,7 +1683,8 @@ def compact_for_ai(results):
                     "tong_ket": r.get("summary"),
                     "top_gom": cut(r["top_accumulating"]), "top_xa": cut(r["top_distributing"]),
                     "nghi_pool_cex_khong_xep_hang": cut(r.get("suspects", [])),
-                    "nhan_dinh_nhieu_lan_quet": (r.get("trend") or {}).get("conclusion", [])})
+                    "nhan_dinh_nhieu_lan_quet": (r.get("trend") or {}).get("conclusion", []),
+                    "ket_luan_nhom_vi": ((r.get("groups") or {}).get("verdict") or {}).get("line_ref")})
     return out
 
 
@@ -1763,6 +1869,7 @@ def build_console_summary(results, top=3):
                              f"{w['pct_supply_diff']:+.4f}% supply")
         if r.get("suspect_count"):
             lines.append(f"   ({r['suspect_count']} ví nghi pool/CEX được tách riêng trong file)")
+        lines += ["   " + x for x in hg_console(r.get("groups"))]
         for c in (r.get("trend") or {}).get("conclusion", []):
             lines.append(f"   Nhận định: {c}")
         if r.get("unknown_count"):
@@ -1787,6 +1894,8 @@ def build_telegram_text(results):
                 lines.append(f"{title}: {w['wallet']}{new} {w['pct_supply_diff']:+.4f}% supply{note}")
         if r["unknown_count"]:
             lines.append(f"({r['unknown_count']} ví không rõ vì dữ liệu chưa đủ)")
+        if (r.get("groups") or {}).get("verdict"):
+            lines.append(f"Kết luận: {r['groups']['verdict']['line_ref']}")
         for c in (r.get("trend") or {}).get("conclusion", []):
             lines.append(f"Nhận định: {c}")
     return "\n".join(lines)
@@ -1828,7 +1937,8 @@ def run_once(cfg, session=None, now=None):
         print("⚠️ Danh sách token trống. Dừng.")
         return []
     worst = len(tokens) * (cfg.max_pages * HELIUS_CREDITS_PER_GETTOKENACCOUNTS
-                           + HELIUS_CREDITS_PER_GETTOKENSUPPLY)
+                           + HELIUS_CREDITS_PER_GETTOKENSUPPLY
+                           + (2 * cfg.funder_helius_max if cfg.groups_enabled else 0))
     print(f"ℹ️ {len(tokens)} token. Credit Helius tối đa có thể dùng lần này: {worst} "
           f"(MAX_PAGES={cfg.max_pages}, {HELIUS_CREDITS_PER_GETTOKENACCOUNTS} credit/trang).")
     counter = CreditCounter()
@@ -1839,7 +1949,8 @@ def run_once(cfg, session=None, now=None):
             results.append(r)
     print(f"\n💳 Ước tính credit Helius đã dùng lần này: {counter.credits} "
           f"({counter.get_token_accounts_calls} lần getTokenAccounts x {HELIUS_CREDITS_PER_GETTOKENACCOUNTS}"
-          f" + {counter.get_token_supply_calls} lần getTokenSupply x {HELIUS_CREDITS_PER_GETTOKENSUPPLY}).")
+          f" + {counter.get_token_supply_calls} lần getTokenSupply x {HELIUS_CREDITS_PER_GETTOKENSUPPLY}"
+          f" + {counter.other_rpc_calls} lần dò nguồn nạp x {HELIUS_CREDITS_PER_STANDARD_RPC}).")
     if not results:
         print("\n⚠️ Chưa có dữ liệu đối soát để báo cáo (cần ít nhất 2 lần quét hợp lệ).")
         return []

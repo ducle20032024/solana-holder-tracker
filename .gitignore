@@ -11,6 +11,7 @@ venv/
 .pytest_cache/
 tokens.json
 exclude_wallets.txt
+labels/
 holder_tracker.lock
 .ruff_cache/
 *.zip
