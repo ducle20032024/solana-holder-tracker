@@ -90,7 +90,7 @@ def test_cursor_used_when_api_returns_cursor(cfg):
     assert p[0] == {"mint": "mint", "page": 1, "limit": 3}
     assert p[1] == {"mint": "mint", "limit": 3, "cursor": "c1"} and "page" not in p[1]
     assert p[2] == {"mint": "mint", "limit": 3, "cursor": "c2"}
-    assert stats == {"mode": "cursor", "stop": "short_page"}
+    assert stats["mode"] == "cursor" and stats["stop"] == "short_page" and stats["requested"] == "auto"
 
 
 def test_page_mode_kept_when_no_cursor(cfg):
@@ -149,7 +149,8 @@ def test_oversupply_run_is_saved_incomplete_with_warning_and_diagnostic(cfg, cap
     assert dd["oversupply_pct"] == 50.0 and len(dd["top_owners"]) == 5
     assert set(dd) <= {"mint", "timestamp_local", "reason", "oversupply_pct", "supply_raw", "total_raw", "pages",
                        "fetched_accounts", "unique_accounts", "duplicate_accounts", "duplicate_conflicts",
-                       "holder_count", "pagination", "top_owners"}
+                       "holder_count", "pagination", "top_owners", "coverage", "undersupply_pct",
+                       "accounts_without_address"}
 
 
 def test_next_run_after_oversupply_snapshot_is_treated_as_incomplete_pair(cfg):
@@ -286,3 +287,229 @@ def test_process_token_end_to_end_green_gom_becomes_yellow_when_ordinary_net_dec
     assert v["level"] == "vang" and "số dư ví thường đang giảm ròng" in v["line"] and "🟢" not in v["line"]
     txt = ht.export_wallets_to_file([r], c, datetime(2026, 1, 1, 6, 0, 5)).read_text(encoding="utf-8")
     assert "KẾT LUẬN NHANH: 🟡 Vàng: Không thấy cờ đỏ, nhưng số dư ví thường đang giảm ròng" in txt
+
+
+
+# ======================= v1.4.1 vòng 2 (sau duyệt chéo) =======================
+def mk_cov_cfg(cfg, limit):
+    cfg.page_limit = limit
+    cfg.coverage_min = 0.995
+    return cfg
+
+
+def acc12():
+    return [{"address": f"tA{i}", "owner": wallet(100 + i), "amount": 10} for i in range(12)]
+
+
+SUP120 = {"result": {"value": {"amount": "120", "decimals": 0}}}
+
+
+def run_pages(cfg, page_batches, t, supply=SUP120, cursors=None):
+    rs = [FakeResp(200, supply)]
+    for i, b in enumerate(page_batches):
+        rs.append(rpc_cur(b, (cursors or [None] * len(page_batches))[i]))
+    rs += [FakeResp(200, {"pairs": []}), FakeResp(200, {"knownAccounts": {}})]
+    s = FakeSession(rs)
+    r = ht.process_token(s, cfg, "TST", "m", ht.CreditCounter(), t)
+    return r, s
+
+
+def last_saved(cfg):
+    return json.loads(ht.snapshot_files(cfg.data_dir / "TST")[-1].read_text(encoding="utf-8"))
+
+
+def test_misaligned_pages_skip_account_marked_undersupply(cfg, capsys):
+    """Repro duyệt chéo: trang [0..4], [4..8], [10..11] -> bỏ 1 trùng, A9 không bao giờ thấy: 110/120."""
+    mk_cov_cfg(cfg, 5)
+    a = acc12()
+    run_pages(cfg, [a[0:5], a[4:9], a[10:12]], datetime(2026, 1, 1, 10))
+    out = capsys.readouterr().out
+    s = last_saved(cfg)
+    assert s["duplicate_accounts"] == 1 and s["holder_count"] == 11
+    assert s["complete"] is False and s["incomplete_reason"] == "undersupply"
+    assert abs(s["coverage"] - 110 / 120) < 1e-6 and s["undersupply_pct"] == round(10 / 120 * 100, 4)
+    assert "coverage" in out and "thiếu" in out and "CHƯA ĐỦ" in out
+    assert list((cfg.data_dir / "TST").glob("diagnostic_undersupply_*.json"))
+
+
+def test_normal_full_scan_coverage_100_is_complete(cfg):
+    mk_cov_cfg(cfg, 5)
+    a = acc12()
+    run_pages(cfg, [a[0:5], a[5:10], a[10:12]], datetime(2026, 1, 1, 10))
+    s = last_saved(cfg)
+    assert s["complete"] is True and s["coverage"] == 1.0 and "incomplete_reason" not in s
+    assert not list((cfg.data_dir / "TST").glob("diagnostic_*.json"))
+
+
+def test_coverage_min_threshold_and_env(monkeypatch):
+    snap = {"holders": {"a": "996"}, "supply_raw": "1000", "complete": True}
+    assert ht.mark_undersupply(snap, 0.995) is None and snap["complete"] is True
+    snap2 = {"holders": {"a": "994"}, "supply_raw": "1000", "complete": True}
+    assert abs(ht.mark_undersupply(snap2, 0.995) - 0.6) < 1e-9 and snap2["complete"] is False
+    monkeypatch.setenv("COVERAGE_MIN", "0.9")
+    monkeypatch.setenv("OVERSUPPLY_TOL_PCT", "0.05")
+    monkeypatch.setenv("HELIUS_PAGINATION", "CURSOR")
+    monkeypatch.setenv("VERDICT_NET_TOL", "0.3")
+    c = ht.Config.from_env()
+    assert (c.coverage_min, c.oversupply_tol_pct, c.helius_pagination, c.verdict_net_tol) == (0.9, 0.05, "cursor", 0.3)
+    monkeypatch.setenv("HELIUS_PAGINATION", "weird")
+    monkeypatch.delenv("COVERAGE_MIN")
+    c2 = ht.Config.from_env()
+    assert c2.helius_pagination == "auto" and c2.coverage_min == 0.995 and c2.keep_diagnostics == 10
+
+
+def test_truncated_scan_reason_keeps_max_pages(cfg):
+    mk_cov_cfg(cfg, 5)
+    cfg.max_pages = 1
+    a = acc12()
+    run_pages(cfg, [a[0:5]], datetime(2026, 1, 1, 10))
+    s = last_saved(cfg)
+    assert s["complete"] is False and s["incomplete_reason"] == "max_pages,undersupply"
+    assert not list((cfg.data_dir / "TST").glob("diagnostic_*.json"))  # cắt MAX_PAGES: không ghi chẩn đoán
+
+
+def test_oversupply_tolerance():
+    ok = {"holders": {"a": "100050"}, "supply_raw": "100000", "complete": True}
+    assert ht.mark_oversupply(ok, 0.1) is None and ok["complete"] is True and ok["coverage"] == 1.0005
+    bad = {"holders": {"a": "100200"}, "supply_raw": "100000", "complete": True}
+    assert abs(ht.mark_oversupply(bad, 0.1) - 0.2) < 1e-9 and bad["complete"] is False
+
+
+def test_check_new_snapshot_respects_oversupply_tolerance(cfg):
+    snap = ht.build_snapshot("m", [{"address": f"t{i}", "owner": wallet(i), "amount": 20010} for i in range(5)],
+                             True, 100000, 6, {}, 1)   # 100.05%
+    cfg.oversupply_tol_pct = 0.1
+    assert ht.check_new_snapshot(snap, None, cfg)[0] is True
+    cfg.oversupply_tol_pct = 0.0
+    assert ht.check_new_snapshot(snap, None, cfg)[0] is False
+
+
+# ---------- prev đúng ----------
+def test_prev_is_latest_complete_when_current_complete(cfg):
+    mk_cov_cfg(cfg, 5)
+    cfg.suspect_pct = 50.0  # bộ giả nhỏ: mỗi ví ~8% cung, không coi là pool
+    a = acc12()
+    run_pages(cfg, [a[0:5], a[5:10], a[10:12]], datetime(2026, 1, 1, 10))           # ĐỦ
+    run_pages(cfg, [a[0:5], a[4:9], a[10:12]], datetime(2026, 1, 1, 12))            # CHƯA ĐỦ (thiếu)
+    b = [dict(x) for x in a]
+    b[0]["amount"], b[1]["amount"] = 15, 5
+    r, _ = run_pages(cfg, [b[0:5], b[5:10], b[10:12]], datetime(2026, 1, 1, 14))  # ĐỦ
+    assert r["prev_complete"] is True and r["cur_complete"] is True
+    assert r["time_previous"] == ht.format_filename_stamp(datetime(2026, 1, 1, 10))
+    assert r["top_accumulating"] and r["top_accumulating"][0]["wallet"] == wallet(100)
+
+
+def test_prev_falls_back_to_latest_valid_when_no_complete(tmp_path):
+    d = tmp_path / "T"
+    base = {"version": ht.SNAPSHOT_VERSION, "decimals": 0, "supply_raw": "100",
+            "holders": {wallet(1): "10"}}
+    ht.save_snapshot(d, {**base, "complete": False}, datetime(2026, 1, 1, 10))
+    ht.save_snapshot(d, {**base, "complete": False}, datetime(2026, 1, 1, 11))
+    snap, name = ht.load_last_valid_snapshot(d, 1, prefer_complete=True)
+    assert name == ht.format_filename_stamp(datetime(2026, 1, 1, 11))
+    ht.save_snapshot(d, {**base, "complete": True}, datetime(2026, 1, 1, 9))
+    snap, name = ht.load_last_valid_snapshot(d, 1, prefer_complete=True)
+    assert snap["complete"] is True and name == ht.format_filename_stamp(datetime(2026, 1, 1, 9))
+    snap, name = ht.load_last_valid_snapshot(d, 1)
+    assert name == ht.format_filename_stamp(datetime(2026, 1, 1, 11))
+
+
+# ---------- phân trang: trang trùng, chế độ, cảnh báo ----------
+def test_page_mode_allows_one_all_duplicate_page(cfg):
+    cfg.page_limit = 3
+    stats = {}
+    s = FakeSession([rpc_ok(accounts(3, 0)), rpc_ok(accounts(3, 0)), rpc_ok(accounts(3, 3)), rpc_ok(accounts(1, 6))])
+    accs, complete, pages = ht.fetch_token_accounts(s, cfg, "mint", None, stats)
+    assert complete and pages == 4 and stats["dup_pages"] == 1 and stats["stop"] == "short_page"
+
+
+def test_page_mode_two_duplicate_pages_in_row_stop(cfg):
+    cfg.page_limit = 3
+    stats = {}
+    s = FakeSession([rpc_ok(accounts(3, 0)), rpc_ok(accounts(3, 0)), rpc_ok(accounts(3, 0)), rpc_ok(accounts(3, 9))])
+    accs, complete, pages = ht.fetch_token_accounts(s, cfg, "mint", None, stats)
+    assert not complete and pages == 3 and stats["stop"] == "no_new" and len(s.calls) == 3
+
+
+def test_cursor_mode_first_call_has_no_page_param(cfg):
+    cfg.page_limit = 3
+    cfg.helius_pagination = "cursor"
+    stats = {}
+    s = FakeSession([rpc_cur(accounts(3, 0), "c1"), rpc_cur(accounts(1, 3))])
+    ht.fetch_token_accounts(s, cfg, "mint", None, stats)
+    p = [k["json"]["params"] for _, _, k in s.calls]
+    assert p[0] == {"mint": "mint", "limit": 3} and p[1] == {"mint": "mint", "limit": 3, "cursor": "c1"}
+    assert stats["mode"] == "cursor" and stats["requested"] == "cursor" and not stats["switched_to_page"]
+
+
+def test_cursor_mode_switches_to_page_when_no_cursor(cfg):
+    cfg.page_limit = 3
+    cfg.helius_pagination = "cursor"
+    stats = {}
+    s = FakeSession([rpc_cur(accounts(3, 0)), rpc_cur(accounts(3, 3)), rpc_cur(accounts(1, 6))])
+    accs, complete, pages = ht.fetch_token_accounts(s, cfg, "mint", None, stats)
+    p = [k["json"]["params"] for _, _, k in s.calls]
+    assert p[0] == {"mint": "mint", "limit": 3}
+    assert p[1]["page"] == 2 and p[2]["page"] == 3 and complete
+    assert stats["mode"] == "cursor->page" and stats["switched_to_page"] is True
+    snap = ht.build_snapshot("m", accs, complete, 10**6, 6, {}, pages, meta=stats)
+    assert snap["pagination"] == "cursor->page" and snap["pagination_switched_to_page"] is True
+    assert snap["pagination_stop"] == "short_page"
+
+
+def test_page_mode_ignores_cursor(cfg):
+    cfg.page_limit = 3
+    cfg.helius_pagination = "page"
+    stats = {}
+    s = FakeSession([rpc_cur(accounts(3, 0), "c1"), rpc_cur(accounts(3, 3), "c2"), rpc_cur(accounts(1, 6), "c3")])
+    ht.fetch_token_accounts(s, cfg, "mint", None, stats)
+    assert [k["json"]["params"].get("page") for _, _, k in s.calls] == [1, 2, 3]
+    assert all("cursor" not in k["json"]["params"] for _, _, k in s.calls) and stats["mode"] == "page"
+
+
+def test_early_stop_warning_does_not_blame_max_pages(cfg, capsys):
+    cfg.page_limit = 3
+    cfg.helius_pagination = "cursor"
+    same = accounts(3, 0)
+    s = FakeSession([FakeResp(200, SUPPLY_RESP), rpc_cur(same, "c1"), rpc_cur(same, "c2"),
+                     FakeResp(200, {"pairs": []}), FakeResp(200, {"knownAccounts": {}})])
+    ht.process_token(s, cfg, "TST", "m", ht.CreditCounter(), datetime(2026, 1, 1, 10))
+    out = capsys.readouterr().out
+    assert "dừng sớm" in out and "MAX_PAGES=" not in out and "Phân trang Helius: cursor" in out
+    s2 = last_saved(cfg)
+    assert s2["complete"] is False and s2["incomplete_reason"].startswith("no_new")
+    assert s2["pagination_stop"] == "no_new"
+
+
+# ---------- xung đột khác chủ, account không địa chỉ, giữ 10 file chẩn đoán ----------
+def test_duplicate_with_different_owner_is_conflict():
+    accs = [{"address": "tz", "owner": wallet(1), "amount": 10}, {"address": "tz", "owner": wallet(2), "amount": 10}]
+    snap = ht.build_snapshot("m", accs, True, 100, 0, {}, 1)
+    assert snap["duplicate_accounts"] == 1 and snap["duplicate_conflicts"] == 1
+    assert wallet(2) not in snap["holders"]
+
+
+def test_account_without_address_counted_and_warned(cfg, capsys):
+    batch = [{"owner": wallet(i), "amount": 1000} for i in range(4)]
+    full_run(cfg, batch, datetime(2026, 1, 1, 10))
+    out = capsys.readouterr().out
+    assert "không có địa chỉ" in out
+    assert last_saved(cfg)["accounts_without_address"] == 4
+
+
+def test_diagnostics_pruned_to_keep(tmp_path):
+    d = tmp_path / "T"
+    snap = {"holders": {wallet(1): "200"}, "supply_raw": "100", "mint": "m"}
+    for i in range(13):
+        assert ht.write_oversupply_diagnostic(d, snap, {}, datetime(2026, 1, 1, 10, 0, i), keep=10)
+    left = sorted(p.name for p in d.glob("diagnostic_*.json"))
+    assert len(left) == 10 and left[0].startswith("diagnostic_oversupply_2026-01-01_10-00-03")
+    (d / "2026-01-01_09-00-00+0000.json").write_text("{}", encoding="utf-8")
+    ht.prune_diagnostics(d, 2)
+    assert len(list(d.glob("diagnostic_*.json"))) == 2 and (d / "2026-01-01_09-00-00+0000.json").exists()
+
+
+def test_verdict_net_tolerance(cfg):
+    cfg.verdict_net_tol = 0.5
+    assert hg.verdict(_g(), cfg, False, -0.3)["level"] == "xanh"
+    assert hg.verdict(_g(), cfg, False, -0.6)["level"] == "vang"

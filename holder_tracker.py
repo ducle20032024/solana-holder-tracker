@@ -101,6 +101,9 @@ def resolve_ai_lang(raw):
     return DEFAULT_AI_LANG
 
 
+PAGINATION_MODES = ("auto", "page", "cursor")
+
+
 class Config:
     """Gom toàn bộ cấu hình. Gọi Config.from_env() SAU khi đã nạp .env."""
 
@@ -123,6 +126,12 @@ class Config:
         self.min_ratio = 0.5          # snapshot "đủ" mới mà ít hơn 50% so với trước -> nghi lỗi
         self.suspect_pct = 5.0        # ví giữ > 5% supply bị đánh dấu "nghi pool/CEX"
         self.exclude_suspects = False  # True: loại hẳn ví nghi pool/CEX khỏi bảng xếp hạng
+        # --- v1.4.1: phân trang Helius và kiểm tra tổng số dư so với tổng cung ---
+        self.helius_pagination = "auto"   # auto | page | cursor
+        self.coverage_min = 0.995         # tổng holder / tổng cung < mức này -> CHƯA ĐỦ (undersupply)
+        self.oversupply_tol_pct = 0.1     # tổng holder vượt cung quá 0.1% -> CHƯA ĐỦ (oversupply)
+        self.verdict_net_tol = 0.0        # số dư ví thường giảm ròng quá mức này (% supply) mới hạ "đang gom"
+        self.keep_diagnostics = 10        # số file chẩn đoán giữ lại mỗi token
         # --- Xu hướng nhiều lần quét (gom dần / cảnh báo xả) ---
         self.chain_min_gap_hours = 2.0     # bỏ ảnh chụp cách ảnh đã giữ < 2 giờ (khác SHORT_GAP_SECONDS)
         self.chain_max_snapshots = 4       # số ảnh chụp tối đa trong chuỗi (>= 3, tức >= 2 khoảng)
@@ -191,6 +200,12 @@ class Config:
         c.min_valid_holders = max(1, _env_int("MIN_VALID_HOLDERS", 10))
         c.suspect_pct = _env_float("SUSPECT_PCT", 5.0)
         c.exclude_suspects = os.environ.get("EXCLUDE_SUSPECTS", "0").strip() == "1"
+        pg = os.environ.get("HELIUS_PAGINATION", "auto").strip().lower()
+        c.helius_pagination = pg if pg in PAGINATION_MODES else "auto"
+        c.coverage_min = min(1.0, max(0.0, _env_float("COVERAGE_MIN", 0.995)))
+        c.oversupply_tol_pct = max(0.0, _env_float("OVERSUPPLY_TOL_PCT", 0.1))
+        c.verdict_net_tol = abs(_env_float("VERDICT_NET_TOL", 0.0))
+        c.keep_diagnostics = max(1, _env_int("KEEP_DIAGNOSTICS", 10))
         c.chain_min_gap_hours = max(0.0, _env_float("CHAIN_MIN_GAP_HOURS", 2.0))
         c.chain_max_snapshots = max(3, _env_int("CHAIN_MAX_SNAPSHOTS", 4))
         c.accum_max_price_rise_pct = _env_float("ACCUM_MAX_PRICE_RISE_PCT", 15.0)
@@ -598,23 +613,33 @@ def fetch_token_accounts(session, cfg, mint, counter=None, stats=None):
     """Lấy mọi token account của mint (mỗi lần tối đa page_limit), tối đa MAX_PAGES lần gọi.
     Trả về (accounts, complete, pages).
 
-    v1.4.1: lần gọi đầu dùng page=1 như cũ. Nếu Helius trả về "cursor" thì các lần sau đi theo cursor (phân trang
-    keyset, không bị lệch/trùng như phân trang theo số trang trên dữ liệu không sắp xếp); nếu không có cursor
-    thì dùng page=2,3,... như trước. Dừng khi một lần gọi trả về ít hơn page_limit. Nếu một trang đầy mà không có
-    token account nào MỚI (cursor lặp / API bỏ qua cursor) thì dừng và đánh dấu CHƯA ĐỦ thay vì lặp vô hạn.
-    stats (tuỳ chọn, dict) được điền: mode ('page' | 'cursor'), stop ('short_page' | 'max_pages' | 'no_new' |
-    'cursor_repeat')."""
+    v1.4.1 - HELIUS_PAGINATION:
+      auto (mặc định): lần đầu page=1; nếu Helius trả "cursor" thì các lần sau đi theo cursor, không thì page=2,3,...
+      cursor: lần đầu KHÔNG gửi page, các lần sau theo cursor; Helius không trả cursor thì chuyển sang page=N.
+      page: luôn page=1,2,3,... (bỏ qua cursor).
+    Dừng khi một lần gọi trả về ít hơn page_limit (= ĐỦ). Trang đầy mà không có account nào MỚI: ở chế độ cursor dừng
+    ngay; ở chế độ page cho qua 1 trang, 2 trang liền mới dừng. Cursor lặp lại cũng dừng. Các ca dừng sớm = CHƯA ĐỦ.
+    stats (tuỳ chọn, dict): requested, mode ('page' | 'cursor' | 'cursor->page'), stop ('short_page' | 'max_pages' |
+    'no_new' | 'cursor_repeat'), switched_to_page, dup_pages."""
+    want = getattr(cfg, "helius_pagination", "auto")
+    want = want if want in PAGINATION_MODES else "auto"
     accounts = []
     seen = set()
     seen_cursors = set()
     complete = False
     pages = 0
     cursor = None
-    mode = "page"
+    mode = "cursor" if want == "cursor" else "page"
+    used_cursor = False
+    switched = False
     stop = "max_pages"
+    dup_run = 0
+    dup_pages = 0
     for page in range(1, cfg.max_pages + 1):
-        if cursor:
-            params = {"mint": mint, "limit": cfg.page_limit, "cursor": cursor}
+        if mode == "cursor":
+            params = {"mint": mint, "limit": cfg.page_limit}
+            if cursor:
+                params["cursor"] = cursor
         else:
             params = {"mint": mint, "page": page, "limit": cfg.page_limit}
         result = helius_rpc(session, cfg, "getTokenAccounts", params, counter)
@@ -634,20 +659,35 @@ def fetch_token_accounts(session, cfg, mint, counter=None, stats=None):
                 seen.add(addr)
                 new += 1
         if new == 0:
-            stop = "no_new"
-            break
+            dup_pages += 1
+            dup_run += 1
+            if mode == "cursor" or dup_run >= 2:
+                stop = "no_new"
+                break
+        else:
+            dup_run = 0
         nxt = (result or {}).get("cursor")
-        if isinstance(nxt, str) and nxt:
+        if want != "page" and isinstance(nxt, str) and nxt:
             if nxt in seen_cursors:
                 stop = "cursor_repeat"
                 break
             seen_cursors.add(nxt)
             cursor = nxt
             mode = "cursor"
-        else:
-            cursor = None  # không có cursor: lần sau dùng page=N như cũ
+            used_cursor = True
+        elif mode == "cursor":
+            switched = True   # Helius không trả cursor: chuyển sang page=N (N = lần gọi kế tiếp)
+            mode = "page"
+            cursor = None
+    if switched:
+        used = "cursor->page"
+    elif used_cursor or want == "cursor":
+        used = "cursor"
+    else:
+        used = "page"
     if stats is not None:
-        stats.update({"mode": mode, "stop": stop})
+        stats.update({"requested": want, "mode": used, "stop": stop, "switched_to_page": switched,
+                      "dup_pages": dup_pages})
     return accounts, complete, pages
 
 
@@ -785,7 +825,7 @@ def build_snapshot(mint, accounts, complete, supply_raw, decimals, exclusions, p
     Lưu TOÀN BỘ owner; danh sách loại trừ được áp dụng lúc so sánh.
     price: giá DexScreener lúc quét (price_usd có thể None nếu lỗi/thiếu).
     v1.4.1: một token account (theo địa chỉ account) chỉ được cộng MỘT lần dù Helius trả trùng giữa các trang;
-    số bị bỏ ghi ở duplicate_accounts (duplicate_conflicts = số trùng có số dư khác nhau, giữ bản đầu).
+    số bị bỏ ghi ở duplicate_accounts (duplicate_conflicts = số trùng khác số dư hoặc khác chủ, giữ bản đầu).
     meta (tuỳ chọn, dict): thông tin phân trang (mode/stop) ghi vào snapshot."""
     price = price or empty_price()
     stamp = as_local(now)
@@ -807,16 +847,16 @@ def build_snapshot(mint, accounts, complete, supply_raw, decimals, exclusions, p
         if addr:
             if addr in seen_addr:
                 dup += 1
-                if seen_addr[addr] != amount:
+                if seen_addr[addr] != (amount, owner):  # khác số dư HOẶC khác chủ
                     conflicts += 1
                 continue
-            seen_addr[addr] = amount
+            seen_addr[addr] = (amount, owner)
         else:
             no_addr += 1
         holders[owner] = holders.get(owner, 0) + amount
         if owner in exclusions or (addr and addr in exclusions):
             excluded_owners.add(owner)
-    return {
+    snap = {
         "version": SNAPSHOT_VERSION,
         "mint": mint,
         "timestamp_utc": stamp.astimezone(timezone.utc).isoformat(timespec="seconds"),
@@ -827,7 +867,10 @@ def build_snapshot(mint, accounts, complete, supply_raw, decimals, exclusions, p
         "unique_accounts": len(seen_addr) + no_addr,
         "duplicate_accounts": dup,
         "duplicate_conflicts": conflicts,
+        "accounts_without_address": no_addr,
         "pagination": (meta or {}).get("mode"),
+        "pagination_stop": (meta or {}).get("stop"),
+        "pagination_switched_to_page": bool((meta or {}).get("switched_to_page")),
         "holder_count": len(holders),
         "decimals": decimals,
         "supply_raw": str(supply_raw),
@@ -839,6 +882,10 @@ def build_snapshot(mint, accounts, complete, supply_raw, decimals, exclusions, p
         "price_liquidity_usd": price.get("price_liquidity_usd"),
         "price_source": "dexscreener",
     }
+    if not complete:
+        stop = (meta or {}).get("stop")
+        snap["incomplete_reason"] = stop if stop in ("no_new", "cursor_repeat") else "max_pages"
+    return snap
 
 
 def snapshot_is_valid(snap, min_holders=1):
@@ -868,7 +915,8 @@ def check_new_snapshot(snap, prev, cfg):
     if len(snap["holders"]) < cfg.min_valid_holders:
         return False, f"quá ngắn ({len(snap['holders'])} ví < {cfg.min_valid_holders})"
     total = sum(int(v) for v in snap["holders"].values())
-    if total > int(snap["supply_raw"]) and snap.get("complete") is True:
+    tol = getattr(cfg, "oversupply_tol_pct", 0.0) or 0.0
+    if total * 100 > int(snap["supply_raw"]) * (100 + tol) and snap.get("complete") is True:
         # v1.4.1: bình thường mark_oversupply đã hạ snapshot xuống CHƯA ĐỦ trước khi tới đây; chỉ từ chối khi một
         # snapshot tự nhận ĐỦ mà tổng vẫn lớn hơn cung (mâu thuẫn nội bộ).
         return False, "tổng số dư holder lớn hơn tổng cung nhưng snapshot vẫn ghi ĐỦ (dữ liệu lỗi)"
@@ -889,26 +937,88 @@ def fmt_pct(x, nd=2):
     return f"{x:.{nd}f}%"
 
 
-def mark_oversupply(snap):
-    """v1.4.1: tổng số dư holder lớn hơn tổng cung thì KHÔNG bỏ lần quét: hạ snapshot xuống complete=False, ghi lý do
-    và mức vượt (%). Trả về mức vượt (%) hoặc None nếu bình thường."""
+def _add_incomplete_reason(snap, reason):
+    snap["complete"] = False
+    old = snap.get("incomplete_reason")
+    snap["incomplete_reason"] = f"{old},{reason}" if old else reason
+
+
+def snapshot_coverage(snap):
+    """Tổng số dư holder / tổng cung (1.0 = khớp). None nếu không tính được. Lưu vào snap["coverage"]."""
     try:
         total = sum(int(v) for v in snap["holders"].values())
         supply = int(snap["supply_raw"])
     except (KeyError, TypeError, ValueError):
         return None
-    if supply <= 0 or total <= supply:
+    if supply <= 0:
         return None
-    over = (total - supply) / supply * 100.0
-    was_cut = snap.get("complete") is not True
-    snap["complete"] = False
-    snap["incomplete_reason"] = "max_pages,oversupply" if was_cut else "oversupply"
+    cov = total / supply
+    snap["coverage"] = round(cov, 6)
+    return cov
+
+
+def mark_oversupply(snap, tol_pct=0.0):
+    """v1.4.1: tổng số dư holder lớn hơn tổng cung (quá tol_pct %) thì KHÔNG bỏ lần quét: hạ snapshot xuống
+    complete=False, ghi lý do và mức vượt (%). Trả về mức vượt (%) hoặc None nếu bình thường."""
+    cov = snapshot_coverage(snap)
+    if cov is None or cov <= 1.0 + max(0.0, tol_pct) / 100.0:
+        return None
+    over = (cov - 1.0) * 100.0
+    if snap.get("complete") is not True and not snap.get("incomplete_reason"):
+        snap["incomplete_reason"] = "max_pages"
+    _add_incomplete_reason(snap, "oversupply")
     snap["oversupply_pct"] = round(over, 4)
     return over
 
 
-def write_oversupply_diagnostic(token_dir, snap, stats=None, now=None):
-    """File chẩn đoán (CHỈ địa chỉ công khai + số liệu tổng) khi tổng holder vượt cung. Tên không khớp TS_RE nên
+def mark_undersupply(snap, coverage_min=0.995):
+    """v1.4.1: tổng số dư holder thấp hơn coverage_min x tổng cung (trang lệch có thể làm SÓT account mà vẫn trông
+    như quét đủ) thì hạ snapshot xuống complete=False, lý do 'undersupply'. Trả về phần thiếu (% cung) hoặc None."""
+    cov = snapshot_coverage(snap)
+    if cov is None or cov >= coverage_min:
+        return None
+    if snap.get("complete") is not True and not snap.get("incomplete_reason"):
+        snap["incomplete_reason"] = "max_pages"
+    _add_incomplete_reason(snap, "undersupply")
+    snap["undersupply_pct"] = round((1.0 - cov) * 100.0, 4)
+    return (1.0 - cov) * 100.0
+
+
+REASON_TEXT = {
+    "max_pages": "bị cắt ở MAX_PAGES",
+    "no_new": "Helius trả trang toàn account trùng nên dừng sớm",
+    "cursor_repeat": "cursor phân trang bị lặp nên dừng sớm",
+    "oversupply": "tổng số dư holder vượt tổng cung",
+    "undersupply": "tổng số dư holder thiếu so với tổng cung (có thể sót ví)",
+}
+
+
+def describe_incomplete(reason):
+    """'max_pages,undersupply' -> câu tiếng Việt."""
+    parts = [p for p in str(reason or "").split(",") if p]
+    return "; ".join(REASON_TEXT.get(p, p) for p in parts)
+
+
+DIAG_RE = re.compile(r"^diagnostic_[a-z]+_(.+)\.json$")
+
+
+def prune_diagnostics(token_dir, keep=10):
+    """Giữ keep file chẩn đoán mới nhất của token (theo dấu thời gian trong tên)."""
+    token_dir = Path(token_dir)
+    if not token_dir.exists():
+        return
+    files = sorted((p for p in token_dir.iterdir() if DIAG_RE.match(p.name)),
+                   key=lambda p: (DIAG_RE.match(p.name).group(1), p.name))
+    for p in files[:-keep] if keep > 0 else files:
+        try:
+            p.unlink()
+        except OSError:
+            pass
+
+
+def write_oversupply_diagnostic(token_dir, snap, stats=None, now=None, kind="oversupply", keep=10):
+    """File chẩn đoán (CHỈ địa chỉ công khai + số liệu tổng) khi tổng holder vượt/thiếu so với cung (kind).
+    Chỉ giữ keep file mới nhất mỗi token. Tên không khớp TS_RE nên
     không bị coi là snapshot. Trả về đường dẫn hoặc None nếu ghi lỗi (không bao giờ làm hỏng lần quét)."""
     try:
         token_dir = Path(token_dir)
@@ -917,21 +1027,24 @@ def write_oversupply_diagnostic(token_dir, snap, stats=None, now=None):
         top = sorted(((w, int(v)) for w, v in snap["holders"].items()), key=lambda kv: (-kv[1], kv[0]))[:20]
         data = {
             "mint": snap.get("mint"), "timestamp_local": snap.get("timestamp_local"),
-            "reason": snap.get("incomplete_reason"), "oversupply_pct": snap.get("oversupply_pct"),
+            "reason": snap.get("incomplete_reason"), "coverage": snap.get("coverage"),
+            "oversupply_pct": snap.get("oversupply_pct"), "undersupply_pct": snap.get("undersupply_pct"),
             "supply_raw": snap.get("supply_raw"),
             "total_raw": str(sum(int(v) for v in snap["holders"].values())),
             "pages": snap.get("pages"), "fetched_accounts": snap.get("fetched_accounts"),
             "unique_accounts": snap.get("unique_accounts"), "duplicate_accounts": snap.get("duplicate_accounts"),
             "duplicate_conflicts": snap.get("duplicate_conflicts"), "holder_count": snap.get("holder_count"),
+            "accounts_without_address": snap.get("accounts_without_address"),
             "pagination": dict(stats or {}),
             "top_owners": [{"owner": w, "raw": str(v), "pct_supply": round(pct_of_supply(v, supply), 4)}
                            for w, v in top],
         }
-        path = token_dir / f"diagnostic_oversupply_{format_filename_stamp(now)}.json"
+        path = token_dir / f"diagnostic_{kind}_{format_filename_stamp(now)}.json"
         tmp = path.with_name(path.name + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=1)
         os.replace(tmp, path)
+        prune_diagnostics(token_dir, keep)
         return path
     except (OSError, KeyError, TypeError, ValueError):
         return None
@@ -952,14 +1065,20 @@ def load_snapshot(path):
         return None
 
 
-def load_last_valid_snapshot(token_dir, min_holders=1):
-    """Snapshot hợp lệ mới nhất (bỏ qua file hỏng). Trả về (snap, tên_file) hoặc (None, None)."""
+def load_last_valid_snapshot(token_dir, min_holders=1, prefer_complete=False):
+    """Snapshot hợp lệ mới nhất (bỏ qua file hỏng). Trả về (snap, tên_file) hoặc (None, None).
+    v1.4.1 prefer_complete=True: lấy snapshot ĐỦ (complete=True) mới nhất; không có mới dùng snapshot hợp lệ mới nhất."""
+    fallback = (None, None)
     for p in reversed(snapshot_files(token_dir)):
         snap = load_snapshot(p)
         if snapshot_is_valid(snap, min_holders):
-            return snap, p.stem
+            if not prefer_complete or snap.get("complete") is True:
+                return snap, p.stem
+            if fallback[0] is None:
+                fallback = (snap, p.stem)
+            continue
         print(f"   ⚠️ Bỏ qua snapshot không hợp lệ: {p.name}")
-    return None, None
+    return fallback
 
 
 def save_snapshot(token_dir, snap, now=None):
@@ -1530,12 +1649,24 @@ def process_token(session, cfg, symbol, mint, counter, now=None):
         print(f"❌ [{symbol}] Lỗi Helius: {e}. KHÔNG lưu snapshot.")
         return None
 
+    sw = ", Helius không trả cursor nên chuyển sang page" if fetch_stats.get("switched_to_page") else ""
+    print(f"   Phân trang Helius: {fetch_stats.get('mode')} (HELIUS_PAGINATION={fetch_stats.get('requested')}, "
+          f"{pages} lần gọi, {len(accounts)} token account{sw}).")
     if not complete:
-        print(f"⚠️⚠️ [{symbol}] CẢNH BÁO: snapshot CHƯA ĐỦ "
-              f"(MAX_PAGES={cfg.max_pages}, {len(accounts)} token account).")
-        print("   Trang Helius không sắp theo số dư, ví có nhiều token account có thể bị đếm thiếu.")
-        print("   Sẽ KHÔNG xếp hạng gom/xả. Tăng MAX_PAGES trong .env nếu muốn quét đủ "
-              "(công thức và ví dụ EXAMPLE: xem README).")
+        stop = fetch_stats.get("stop")
+        if stop == "no_new":
+            print(f"⚠️⚠️ [{symbol}] CẢNH BÁO: snapshot CHƯA ĐỦ - Helius trả trang toàn token account đã có "
+                  f"(trang lệch/lặp), dừng sớm ở lần gọi {pages} để không tốn credit.")
+        elif stop == "cursor_repeat":
+            print(f"⚠️⚠️ [{symbol}] CẢNH BÁO: snapshot CHƯA ĐỦ - Helius trả lại cursor cũ, dừng sớm ở lần gọi {pages} "
+                  "để không lặp vô hạn.")
+        else:
+            print(f"⚠️⚠️ [{symbol}] CẢNH BÁO: snapshot CHƯA ĐỦ "
+                  f"(MAX_PAGES={cfg.max_pages}, {len(accounts)} token account).")
+            print("   Trang Helius không sắp theo số dư, ví có nhiều token account có thể bị đếm thiếu.")
+        print("   Sẽ KHÔNG xếp hạng gom/xả.")
+        if stop not in ("no_new", "cursor_repeat"):
+            print("   Tăng MAX_PAGES trong .env nếu muốn quét đủ (công thức và ví dụ EXAMPLE: xem README).")
 
     price = empty_price()
     exclusions, creators = build_exclusions(session, cfg, mint, price)
@@ -1546,13 +1677,25 @@ def process_token(session, cfg, symbol, mint, counter, now=None):
     if snap["duplicate_accounts"]:
         print(f"   ℹ️ [{symbol}] Đã bỏ {snap['duplicate_accounts']} token account bị Helius trả trùng giữa các trang "
               f"(mỗi account chỉ tính 1 lần).")
-    over = mark_oversupply(snap)
+    if snap.get("accounts_without_address"):
+        print(f"   ⚠️ [{symbol}] {snap['accounts_without_address']} token account không có địa chỉ: không kiểm tra trùng "
+              "được cho các account này.")
+    over = mark_oversupply(snap, getattr(cfg, "oversupply_tol_pct", 0.0))
+    under = None if over is not None else mark_undersupply(snap, getattr(cfg, "coverage_min", 0.995))
+    cov = snap.get("coverage")
+    if cov is not None:
+        print(f"   Tổng số dư holder / tổng cung (coverage): {cov * 100:.3f}%")
+    if under is not None:
+        print(f"⚠️⚠️ [{symbol}] CẢNH BÁO: tổng số dư holder chỉ bằng {cov * 100:.3f}% tổng cung (thiếu {under:.3f}%, "
+              f"ngưỡng COVERAGE_MIN={getattr(cfg, 'coverage_min', 0.995):g}). Có thể sót ví.")
+        print("   Vẫn lưu snapshot nhưng đánh dấu CHƯA ĐỦ: sẽ không xếp hạng gom/xả, không dùng để xét xu hướng.")
     if over is not None:
         print(f"⚠️⚠️ [{symbol}] CẢNH BÁO: tổng số dư holder LỚN HƠN tổng cung {over:.2f}% "
               f"(sau khi đã bỏ account trùng). Dữ liệu lần này KHÔNG đáng tin.")
         print("   Vẫn lưu snapshot nhưng đánh dấu CHƯA ĐỦ: sẽ không xếp hạng gom/xả, không dùng để xét xu hướng.")
         print("   Mọi % trong báo cáo lần này (top ví, nhóm ví) có thể bị thổi phồng. Chạy lại sau ít phút để thử lại.")
-    prev, prev_name = load_last_valid_snapshot(token_dir, cfg.min_valid_holders)
+    prev, prev_name = load_last_valid_snapshot(token_dir, cfg.min_valid_holders,
+                                               prefer_complete=snap.get("complete") is True)
 
     ok, reason = check_new_snapshot(snap, prev, cfg)
     if not ok:
@@ -1561,14 +1704,22 @@ def process_token(session, cfg, symbol, mint, counter, now=None):
 
     cur_name = save_snapshot(token_dir, snap, now)
     prune_snapshots(token_dir, cfg.keep_snapshots)
-    if over is not None:
-        diag = write_oversupply_diagnostic(token_dir, snap, fetch_stats, now)
+    kind = "oversupply" if over is not None else (
+        "undersupply" if under is not None and fetch_stats.get("stop") != "max_pages" else None)
+    if kind:
+        diag = write_oversupply_diagnostic(token_dir, snap, fetch_stats, now, kind=kind,
+                                           keep=getattr(cfg, "keep_diagnostics", 10))
         if diag:
             print(f"   📝 Đã ghi file chẩn đoán (chỉ địa chỉ công khai): {diag.name}")
-    if over is not None:
-        state = f"CHƯA ĐỦ (tổng vượt cung {over:.2f}%)"
+    if snap.get("complete") is True:
+        state = "ĐỦ"
     else:
-        state = "ĐỦ" if complete else "CHƯA ĐỦ (bị cắt)"
+        extra = ""
+        if over is not None:
+            extra = f", vượt {over:.2f}%"
+        elif under is not None:
+            extra = f", thiếu {under:.2f}%"
+        state = f"CHƯA ĐỦ ({describe_incomplete(snap.get('incomplete_reason'))}{extra})"
     print(f"✅ [{symbol}] Đã lưu snapshot {cur_name}: {snap['holder_count']} ví, dữ liệu {state}.")
 
     if not prev:
@@ -1738,12 +1889,13 @@ def render_export(results, stamp):
     if _any_incomplete(results):
         lines += [
             "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
-            "  CẢNH BÁO: dữ liệu CHƯA ĐỦ (một hoặc cả hai lần quét bị cắt ở MAX_PAGES).",
+            "  CẢNH BÁO: dữ liệu CHƯA ĐỦ (một hoặc cả hai lần quét bị cắt ở MAX_PAGES hoặc số liệu lệch).",
             "  Trang Helius không sắp theo số dư; ví có nhiều token account có thể bị đếm thiếu.",
             "  Chương trình KHÔNG xếp hạng TOP GOM/XẢ trong trường hợp này.",
             "  Mọi thay đổi số dư (nếu có) nằm ở mục KHÔNG RÕ, độ tin cậy thấp.",
-            *(["  Lý do CHƯA ĐỦ ở lần quét này: tổng số dư holder lớn hơn tổng cung (dữ liệu API lệch/trùng); "
-               "các % trong báo cáo có thể bị thổi phồng."]
+            *[f"  Lý do CHƯA ĐỦ ở lần quét này ({r['symbol']}): {describe_incomplete(r.get('cur_incomplete_reason'))}."
+              for r in results if r.get("cur_incomplete_reason")],
+            *(["  Tổng số dư holder lớn hơn tổng cung: các % trong báo cáo có thể bị thổi phồng."]
               if any("oversupply" in str(r.get("cur_incomplete_reason") or "") for r in results) else []),
             "  Để quét đủ token lớn, tăng MAX_PAGES trong .env (xem README, ví dụ EXAMPLE ≈ 51 trang).",
             "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",

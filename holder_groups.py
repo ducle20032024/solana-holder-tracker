@@ -711,7 +711,7 @@ def verdict(g, cfg, dist_warning=False, net_pct=None):
     if not g["complete"]:
         yellow.append("lần quét này chưa đủ dữ liệu holder")
     # v1.4.1: ví độc lập tăng nhưng số dư ví thường giảm ròng (cùng quy tắc với nhận định xu hướng) -> không nói "đang gom".
-    if (not red and not yellow and net_pct is not None and net_pct < 0
+    if (not red and not yellow and net_pct is not None and net_pct < -abs(getattr(cfg, "verdict_net_tol", 0.0) or 0.0)
             and (g.get("independent_move") or {}).get("status") == "gom"):
         yellow.append(f"không thấy cờ đỏ, nhưng số dư ví thường đang giảm ròng ({net_pct:+.2f}% supply)")
     if red:

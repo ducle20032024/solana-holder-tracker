@@ -157,6 +157,11 @@ Các biến hữu ích trong `.env` (chỉ `HELIUS_API_KEY` là bắt buộc):
 | `TOP_N` | `10` | Số ví hiện trong mỗi bảng gom / xả. |
 | `SUSPECT_PCT` | `5` | Ví giữ trên % này của tổng cung bị gắn nhãn "nghi pool/CEX". |
 | `EXCLUDE_SUSPECTS` | `0` | `1` = ẩn hẳn những ví bị nghi (mặc định: được tách riêng ở mục khác, không xếp hạng). |
+| `HELIUS_PAGINATION` | `auto` | `auto`: trang 1 rồi đi theo `cursor` nếu Helius trả về. `cursor`: chỉ dùng cursor (không có cursor thì chuyển sang số trang). `page`: chỉ dùng số trang. Chế độ đã dùng được in ra và lưu trong snapshot. |
+| `COVERAGE_MIN` | `0.995` | Tổng số dư holder ÷ tổng cung thấp hơn mức này thì snapshot bị đánh dấu **CHƯA ĐỦ** (`undersupply`): trang lệch có thể làm sót account. |
+| `OVERSUPPLY_TOL_PCT` | `0.1` | Tổng holder vượt tổng cung quá % này thì snapshot bị đánh dấu **CHƯA ĐỦ** (`oversupply`), vẫn lưu chứ không bỏ. |
+| `VERDICT_NET_TOL` | `0` | Dòng xanh "ví độc lập đang gom" chuyển sang Vàng khi số dư ví thường giảm ròng quá % supply này. |
+| `KEEP_DIAGNOSTICS` | `10` | Số file chẩn đoán giữ lại mỗi token (`diagnostic_<loại>_<giờ>.json`, chỉ địa chỉ công khai). |
 | `CHAIN_MIN_GAP_HOURS` | `2` | Xu hướng nhiều lần quét: bỏ ảnh chụp cách ảnh đã giữ dưới số giờ này. Khác với cảnh báo hai lần quét quá sát (10 phút). |
 | `CHAIN_MAX_SNAPSHOTS` | `4` | Số ảnh chụp tối đa trong chuỗi (tối thiểu 3 = 2 khoảng). |
 | `ACCUM_MAX_PRICE_RISE_PCT` | `15` | "Giá chưa tăng nhiều" = giá trong cửa sổ thay đổi ≤ % này. Giá giảm cũng thỏa. |
@@ -192,7 +197,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-Mọi lời gọi HTTP đều được giả lập: test chạy không cần mạng và không cần khóa. Trên cây mã này, bộ test cho **207 passed**.
+Mọi lời gọi HTTP đều được giả lập: test chạy không cần mạng và không cần khóa. Trên cây mã này, bộ test cho **225 passed**.
 
 CI nằm ở [`.github/workflows/tests.yml`](.github/workflows/tests.yml): chạy `ruff check .` và `pytest -q` trên Python **3.10** và **3.12**.
 

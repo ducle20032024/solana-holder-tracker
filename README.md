@@ -116,6 +116,11 @@ Useful settings in `.env` (only `HELIUS_API_KEY` is required):
 | `TOP_N` | `10` | Wallets listed in each accumulate / distribute table. |
 | `SUSPECT_PCT` | `5` | Wallets holding more than this % of supply are labelled "suspected pool/CEX". |
 | `EXCLUDE_SUSPECTS` | `0` | `1` = hide those suspected wallets completely (by default they are listed in a separate section, not ranked). |
+| `HELIUS_PAGINATION` | `auto` | `auto`: page 1, then follow Helius' `cursor` if it returns one. `cursor`: cursor only (falls back to page numbers if no cursor). `page`: page numbers only. The mode used is printed and saved in the snapshot. |
+| `COVERAGE_MIN` | `0.995` | Holders' total ÷ supply below this marks the snapshot **incomplete** (`undersupply`): misaligned pages can skip accounts. |
+| `OVERSUPPLY_TOL_PCT` | `0.1` | Holders' total above supply by more than this % marks the snapshot **incomplete** (`oversupply`). It is saved, never discarded. |
+| `VERDICT_NET_TOL` | `0` | The green "independent wallets accumulating" line turns yellow when ordinary holders fall by more than this % of supply. |
+| `KEEP_DIAGNOSTICS` | `10` | Diagnostic files kept per token (`diagnostic_<kind>_<time>.json`, public addresses only). |
 | `CHAIN_MIN_GAP_HOURS` | `2` | Multi-scan trend: skip a snapshot taken less than this many hours from the previously kept one. Separate from the short-gap warning (10 minutes). |
 | `CHAIN_MAX_SNAPSHOTS` | `4` | Most snapshots in the trend chain (minimum 3 = 2 intervals). |
 | `ACCUM_MAX_PRICE_RISE_PCT` | `15` | "Price has not risen much" = price change over the trend window ≤ this %. A fall also qualifies. |
@@ -151,7 +156,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-Every HTTP call is mocked: tests run offline and do not need a key. On this tree the suite reports **207 passed**.
+Every HTTP call is mocked: tests run offline and do not need a key. On this tree the suite reports **225 passed**.
 
 CI is [`.github/workflows/tests.yml`](.github/workflows/tests.yml): `ruff check .` and `pytest -q` on Python **3.10** and **3.12**.
 
