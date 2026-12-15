@@ -151,11 +151,15 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-Every HTTP call is mocked: tests run offline and do not need a key. On this tree the suite reports **185 passed**.
+Every HTTP call is mocked: tests run offline and do not need a key. On this tree the suite reports **207 passed**.
 
 CI is [`.github/workflows/tests.yml`](.github/workflows/tests.yml): `ruff check .` and `pytest -q` on Python **3.10** and **3.12**.
 
 To regenerate the sample image: `pip install -r requirements-demo.txt && python tools/make_demo.py`.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
 
 ## Roadmap
 

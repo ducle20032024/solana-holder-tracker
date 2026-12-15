@@ -657,8 +657,8 @@ def fetch_wallet_stats(wallets, cfg, getter, budget):
 # ============================================================
 # 4. Kết luận Đỏ / Vàng / Xanh
 # ============================================================
-def verdict(g, cfg, dist_warning=False):
-    """g: dict từ analyze_groups. Trả về {level, reason, line, line_ref, red, yellow}. Ngưỡng ở Config (README).
+def verdict(g, cfg, dist_warning=False, net_pct=None):
+    """g: dict từ analyze_groups. net_pct: chênh lệch ròng số dư ví thường (% supply) hoặc None. Trả về {level, reason, line, line_ref, red, yellow}. Ngưỡng ở Config (README).
     Đỏ chỉ dựa trên dev+bundle cần >= 2 lần quét ĐỦ dữ liệu hoặc dev% riêng vượt ngưỡng; nếu bằng chứng chỉ là
     nhãn GMGN thì tối đa Vàng và ghi "dựa trên nhãn GMGN"."""
     red, yellow = [], []
@@ -710,6 +710,10 @@ def verdict(g, cfg, dist_warning=False):
         yellow.append("chưa đủ dữ liệu nguồn tiền / bundle (GMGN không trả dữ liệu)")
     if not g["complete"]:
         yellow.append("lần quét này chưa đủ dữ liệu holder")
+    # v1.4.1: ví độc lập tăng nhưng số dư ví thường giảm ròng (cùng quy tắc với nhận định xu hướng) -> không nói "đang gom".
+    if (not red and not yellow and net_pct is not None and net_pct < 0
+            and (g.get("independent_move") or {}).get("status") == "gom"):
+        yellow.append(f"không thấy cờ đỏ, nhưng số dư ví thường đang giảm ròng ({net_pct:+.2f}% supply)")
     if red:
         level, reason = "do", red[0]
     elif yellow:
@@ -904,16 +908,16 @@ def group_lines(g, symbol="", max_groups=6):
     rm = ", ".join(f"{n} {k}" for k, n in sorted(g["removed"].items()))
     lines.append(f"  - Ví thật: {g['real_count']} ví. Đã loại {g['removed_total']} ví không phải người cầm thật "
                  f"({rm or 'không có'})")
-    lines.append(f"  - Top 10 ví thật cầm {g['top10_real_pct']:.2f}% tổng cung "
-                 f"(nếu tính cả pool/sàn: {g['top10_raw_pct']:.2f}%); "
-                 f"top {g['top_k']} ví thật cầm {g['topk_real_pct']:.2f}%")
+    lines.append(f"  - Top 10 ví thật cầm {ht.fmt_pct(g['top10_real_pct'])} tổng cung "
+                 f"(nếu tính cả pool/sàn: {ht.fmt_pct(g['top10_raw_pct'])}); "
+                 f"top {g['top_k']} ví thật cầm {ht.fmt_pct(g['topk_real_pct'])}")
     exited = f"; {g['creator_exited']}/{g['creator_count']} ví tạo token không còn giữ" if g.get("creator_exited") else ""
     lines.append(f"  - Dev (ví tạo token, ví được dev nạp SOL, ví dev-tracer): {g['dev_count']} ví, "
-                 f"cầm {g['dev_pct']:.2f}%, {_move_str(g['dev_move'])}{exited}")
+                 f"cầm {ht.fmt_pct(g['dev_pct'])}, {_move_str(g['dev_move'])}{exited}")
     lines.append(f"  - Bundle/sniper (vào trong {g['bundle_first_seconds']:g} giây đầu VÀ còn cầm "
-                 f">= {g['bundle_min_hold_pct']:g}% supply): {g['bundle_count']} ví, cầm {g['bundle_pct']:.2f}%, "
+                 f">= {g['bundle_min_hold_pct']:g}% supply): {g['bundle_count']} ví, cầm {ht.fmt_pct(g['bundle_pct'])}, "
                  f"{_move_str(g['bundle_move'])}")
-    lines.append(f"  - Dev + bundle cộng lại: {g['devbundle_count']} ví, cầm {g['devbundle_pct']:.2f}%, "
+    lines.append(f"  - Dev + bundle cộng lại: {g['devbundle_count']} ví, cầm {ht.fmt_pct(g['devbundle_pct'])}, "
                  f"{_move_str(g['devbundle_move'])}")
     if g.get("gmgn_stop"):
         lines.append(f"  - GMGN dừng sớm: {g['gmgn_stop']}. Phần nguồn tiền / lịch sử có thể thiếu.")
@@ -927,7 +931,7 @@ def group_lines(g, symbol="", max_groups=6):
         tr = gr["track"]
         ind = " [nhóm gộp gián tiếp: các ví nối nhau qua nhiều liên kết, độ tin cậy thấp hơn]" if gr.get("indirect") else ""
         lines.append(f"  - {KIND_TEXT[gr['kind']].capitalize()}: {len(gr['members'])} ví "
-                     f"({gr['holding']} ví còn giữ), cầm {gr['pct']:.2f}%, {_move_str(gr['move'])}{ind}")
+                     f"({gr['holding']} ví còn giữ), cầm {ht.fmt_pct(gr['pct'])}, {_move_str(gr['move'])}{ind}")
         if gr["reasons"]:
             lines.append(f"    Vì sao gộp: {'; '.join(gr['reasons'][:3])}")
         lines.append(f"    Lịch sử: {TRACK_TEXT[tr['status']]}"

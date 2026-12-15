@@ -192,11 +192,15 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-Mọi lời gọi HTTP đều được giả lập: test chạy không cần mạng và không cần khóa. Trên cây mã này, bộ test cho **185 passed**.
+Mọi lời gọi HTTP đều được giả lập: test chạy không cần mạng và không cần khóa. Trên cây mã này, bộ test cho **207 passed**.
 
 CI nằm ở [`.github/workflows/tests.yml`](.github/workflows/tests.yml): chạy `ruff check .` và `pytest -q` trên Python **3.10** và **3.12**.
 
 Tạo lại ảnh mẫu: `pip install -r requirements-demo.txt && python tools/make_demo.py`.
+
+## Nhật ký thay đổi
+
+Xem [CHANGELOG.md](CHANGELOG.md).
 
 ## Hướng đi tiếp
 
