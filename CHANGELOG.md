@@ -2,6 +2,20 @@
 
 ## 1.4.2
 
+### 1.4.2 review fixes (r2)
+
+- **Mint/freeze authority as an object.** Some RugCheck reports put an account-info object (lamports, owner, data...) in the
+  top-level `mintAuthority` / `freezeAuthority`; the real address is in `token.mintAuthority` / `token.freezeAuthority`.
+  The address is now read from there: null = revoked, an address = active, absent or unusable = "chưa kiểm tra được"
+  (verdict unchanged). The object is never printed. Before this fix such a token was shown as active but printed the object.
+- **defaultAccountState.** Reads `state` (RugCheck format, e.g. `{"state": 1}`), falling back to `accountState`, and explains
+  the value (0 = uninitialized, 1 = initialized, 2 = frozen). Unknown values are no longer printed as "None".
+- **Worst-case credit estimate** for the program-owner check now uses ceil(`PROGRAM_OWNER_TOP` / 100) calls per token
+  (up to 10 when `PROGRAM_OWNER_TOP=1000`), only when the block and the check are enabled.
+- README.vi.md and README.md: removed a stray backtick in the `CHECK_PROGRAM_OWNERS` row.
+- 6 new tests. Suite: 260 passed.
+
+
 More useful results per credit. Reference only, not a buy signal. Code only; no data.
 
 - **Contract safety block** from the RugCheck report already fetched (no second call, 0 Helius credits): mint and freeze

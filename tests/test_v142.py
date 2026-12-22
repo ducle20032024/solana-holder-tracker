@@ -127,7 +127,7 @@ def test_other_extensions_and_score_are_displayed():
     s = hi.contract_safety(report(token_extensions=ext, score_normalised=42,
                                   risks=[{"name": "Copycat token"}]))
     txt = "\n".join(s["lines"])
-    assert "transferHook" in txt and "pausableConfig" in txt and "defaultAccountState" in txt and "frozen" in txt
+    assert "transferHook" in txt and "pausableConfig" in txt and "defaultAccountState" in txt and "bị đóng băng" in txt  # accountState "frozen" -> nghĩa tiếng Việt
     assert "42" in txt and "Copycat token" in txt
     assert s["red"] == [] and s["yellow"] == []
 
@@ -405,3 +405,77 @@ def test_config_new_settings_from_env(monkeypatch):
 def test_version_is_142():
     assert ht.VERSION == "1.4.2"
     assert json.dumps(hi.RELIABLE_LP_TYPES)
+
+
+# ---------------- v1.4.2-r2 (sau review Grok) ----------------
+ACCT_OBJ = {"lamports": 1, "owner": "Prog", "data": ["", "base64"], "executable": False, "rentEpoch": 0, "space": 82}
+
+
+def _auth_lines(s):
+    return "\n".join(s["lines"])
+
+
+def test_r2_authority_object_with_token_address_is_active():
+    rep_ = report(mintAuthority=ACCT_OBJ, token={"mintAuthority": wallet(11), "freezeAuthority": None})
+    s = hi.contract_safety(rep_)
+    assert s["mintAuthority"] == "active" and s["red"]
+    txt = _auth_lines(s)
+    assert wallet(11)[:6] in txt and "lamports" not in txt and "{" not in txt
+
+
+def test_r2_authority_object_with_token_null_is_revoked():
+    rep_ = report(mintAuthority=ACCT_OBJ, freezeAuthority=dict(ACCT_OBJ),
+                  token={"mintAuthority": None, "freezeAuthority": None})
+    s = hi.contract_safety(rep_)
+    assert s["mintAuthority"] == "none" and s["freezeAuthority"] == "none" and s["red"] == []
+    assert "lamports" not in _auth_lines(s)
+
+
+def test_r2_authority_object_without_token_address_is_unknown():
+    for tok in ({}, {"freezeAuthority": None}, None):
+        rep_ = report(mintAuthority=ACCT_OBJ)
+        if tok is None:
+            rep_.pop("token", None)
+        else:
+            rep_["token"] = tok
+        s = hi.contract_safety(rep_)
+        assert s["mintAuthority"] == "missing" and s["red"] == []
+        txt = _auth_lines(s)
+        assert "Quyền mint thêm token: chưa kiểm tra được" in txt and "lamports" not in txt
+    # token.<key> cũng là object -> không dùng được
+    s = hi.contract_safety(report(freezeAuthority=ACCT_OBJ, token={"freezeAuthority": ACCT_OBJ}))
+    assert s["freezeAuthority"] == "missing" and s["red"] == [] and "lamports" not in _auth_lines(s)
+
+
+def test_r2_authority_top_missing_uses_token_block():
+    rep_ = report(token={"mintAuthority": wallet(12), "freezeAuthority": None})
+    del rep_["mintAuthority"]
+    del rep_["freezeAuthority"]
+    s = hi.contract_safety(rep_)
+    assert s["mintAuthority"] == "active" and s["freezeAuthority"] == "none" and s["red"]
+    rep2 = report()
+    del rep2["mintAuthority"]
+    assert hi.contract_safety(rep2)["mintAuthority"] == "missing"
+
+
+def test_r2_default_account_state_reads_state_field():
+    def line(das):
+        s = hi.contract_safety(report(token_extensions={"defaultAccountState": das}))
+        return next(ln for ln in s["lines"] if "defaultAccountState" in ln)
+    assert "1 = bình thường" in line({"state": 1})
+    assert "bị đóng băng" in line({"state": 2})
+    assert "chưa khởi tạo" in line({"state": 0})
+    assert "bị đóng băng" in line({"accountState": "frozen"})
+    assert "None" not in line({"other": 5}) and "không đọc được" in line({"other": 5})
+
+
+def test_r2_worst_case_credit_uses_ceil_program_owner_top(cfg, capsys):
+    cfg.tokens_file.parent.mkdir(parents=True, exist_ok=True)
+    cfg.tokens_file.write_text(json.dumps({}), encoding="utf-8")
+    assert ht.program_owner_max_calls(cfg) == 2
+    cfg.program_owner_top = 1000
+    assert ht.program_owner_max_calls(cfg) == 10
+    cfg.program_owner_top = 250
+    assert ht.program_owner_max_calls(cfg) == 3
+    cfg.program_owner_top = 100
+    assert ht.program_owner_max_calls(cfg) == 1

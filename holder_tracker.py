@@ -1659,6 +1659,12 @@ def hg_report(g, symbol):
 # ============================================================
 # v1.4.2: an toàn hợp đồng, vùng 0,3%-1%, top 20/50, insider, tài khoản do chương trình sở hữu
 # ============================================================
+def program_owner_max_calls(cfg):
+    """Số lần getMultipleAccounts tối đa mỗi token: ceil(PROGRAM_OWNER_TOP / 100), mỗi lần 100 địa chỉ, 1 credit."""
+    top = max(1, int(getattr(cfg, "program_owner_top", 200) or 200))
+    return -(-top // 100)
+
+
 def run_insights(session, cfg, symbol, mint, snap, exclusions, report_info, counter=None):
     """Khối v1.4.2. Không bao giờ làm hỏng lần quét: lỗi gì cũng chỉ báo và trả (None, {}).
     Trả về (insights hoặc None, {địa chỉ do chương trình sở hữu: chương trình})."""
@@ -2382,7 +2388,7 @@ def run_once(cfg, session=None, now=None):
     worst = len(tokens) * (cfg.max_pages * HELIUS_CREDITS_PER_GETTOKENACCOUNTS
                            + HELIUS_CREDITS_PER_GETTOKENSUPPLY
                            + (2 * cfg.funder_helius_max if cfg.groups_enabled else 0)
-                           + (2 if getattr(cfg, "insights_enabled", True)
+                           + (program_owner_max_calls(cfg) if getattr(cfg, "insights_enabled", True)
                               and getattr(cfg, "check_program_owners", True) else 0))
     print(f"ℹ️ {len(tokens)} token. Credit Helius tối đa có thể dùng lần này: {worst} "
           f"(MAX_PAGES={cfg.max_pages}, {HELIUS_CREDITS_PER_GETTOKENACCOUNTS} credit/trang).")

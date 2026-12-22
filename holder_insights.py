@@ -33,20 +33,37 @@ def _num(x):
 # ============================================================
 # 1. An toàn hợp đồng (từ báo cáo RugCheck đã có)
 # ============================================================
+def _authority_value(v):
+    """Chuỗi địa chỉ -> ('none'|'active', địa chỉ). Kiểu khác (object, số...) -> None (không dùng được)."""
+    if v is None or v == "" or v == SYSTEM_PROGRAM:
+        return "none", None
+    if isinstance(v, str):
+        return "active", v
+    return None
+
+
 def _authority(report, key):
     """Trả về (trạng thái, giá trị): trạng thái = 'missing' | 'none' | 'active'.
-    Ưu tiên trường ở gốc báo cáo; nếu gốc không có thì xem trong report['token']."""
-    src = None
-    if isinstance(report, dict) and key in report:
-        src = report
-    elif isinstance(report, dict) and isinstance(report.get("token"), dict) and key in report["token"]:
-        src = report["token"]
-    if src is None:
+    Ưu tiên trường ở gốc báo cáo; nếu gốc không có thì xem trong report['token'].
+    v1.4.2-r2: có báo cáo mà trường ở gốc là object thông tin tài khoản (lamports, owner, data...).
+    Khi đó địa chỉ thật nằm ở token.<key>: null = đã bỏ; là địa chỉ = còn hiệu lực; không có = chưa kiểm tra được.
+    Không bao giờ đổi object thành chuỗi để in."""
+    if not isinstance(report, dict):
         return "missing", None
-    v = src.get(key)
-    if v in (None, "", SYSTEM_PROGRAM):
-        return "none", None
-    return "active", str(v)
+    tok = report.get("token") if isinstance(report.get("token"), dict) else {}
+    if key in report:
+        v = report.get(key)
+        if isinstance(v, (dict, list)) or (v is not None and not isinstance(v, str)):
+            if key not in tok:
+                return "missing", None
+            res = _authority_value(tok.get(key))
+            return res if res is not None else ("missing", None)
+    elif key in tok:
+        v = tok.get(key)
+    else:
+        return "missing", None
+    res = _authority_value(v)
+    return res if res is not None else ("missing", None)
 
 
 def lp_check(report):
@@ -153,8 +170,22 @@ def contract_safety(report, ok=True):
         lines.append(f"  - pausableConfig (có thể tạm dừng chuyển token): có{paused}.")
     das = ext.get("defaultAccountState")
     if _ext_set(das):
-        st = das.get("accountState") if isinstance(das, dict) else das
-        lines.append(f"  - defaultAccountState (trạng thái mặc định của ví token mới): {st}.")
+        st = None
+        if isinstance(das, dict):
+            st = das.get("state", das.get("accountState"))  # RugCheck lưu {"state": 1}
+        else:
+            st = das
+        names = {0: "0 = chưa khởi tạo", 1: "1 = bình thường (đã khởi tạo)",
+                 2: "2 = bị đóng băng (ví token mới bị đóng băng sẵn)"}
+        if isinstance(st, str) and st.isdigit():
+            st = int(st)
+        if isinstance(st, int) and not isinstance(st, bool):
+            shown = names.get(st, str(st))
+        elif isinstance(st, str) and st.strip():
+            shown = {"uninitialized": names[0], "initialized": names[1], "frozen": names[2]}.get(st.lower(), st)
+        else:
+            shown = "có (không đọc được giá trị)"
+        lines.append(f"  - defaultAccountState (trạng thái mặc định của ví token mới): {shown}.")
 
     score = report.get("score_normalised")
     risks = [str(r.get("name")) for r in (report.get("risks") or []) if isinstance(r, dict) and r.get("name")]

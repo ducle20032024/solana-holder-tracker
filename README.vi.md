@@ -153,7 +153,7 @@ Các cờ Đỏ/Vàng mới được gộp vào kết luận: kết luận chỉ
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
 | `INSIGHTS_ENABLED` | `1` | `0` = tắt cả khối v1.4.2. |
-| `CHECK_PROGRAM_OWNERS` | `1` | `0` = không kiểm tra tài khoản do chương trình sở hữu (tiết kiệm `2 credit/token). |
+| `CHECK_PROGRAM_OWNERS` | `1` | `0` = không kiểm tra tài khoản do chương trình sở hữu (tiết kiệm khoảng 2 credit mỗi token). |
 | `PROGRAM_OWNER_TOP` | `200` | Số chủ sở hữu lớn nhất được kiểm tra (tối đa 1000). |
 | `INSIDER_GRAPH` | `1` | `0` = không lấy đồ thị insider RugCheck. |
 | `BAND_YELLOW_PCT` | `8` | Các cụm số dư gần bằng nhau trong vùng 0,3%–1% giữ từ mức này (% supply) thì Vàng. |
@@ -225,7 +225,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-Mọi lời gọi HTTP đều được giả lập: test chạy không cần mạng và không cần khóa. Trên cây mã này, bộ test cho **254 passed**.
+Mọi lời gọi HTTP đều được giả lập: test chạy không cần mạng và không cần khóa. Trên cây mã này, bộ test cho **260 passed**.
 
 CI nằm ở [`.github/workflows/tests.yml`](.github/workflows/tests.yml): chạy `ruff check .` và `pytest -q` trên Python **3.10** và **3.12**.
 

@@ -108,7 +108,7 @@ New red/yellow flags are merged into the conclusion: it can stay the same or bec
 | Variable | Default | Meaning |
 |---|---|---|
 | `INSIGHTS_ENABLED` | `1` | `0` = turn off the whole v1.4.2 block. |
-| `CHECK_PROGRAM_OWNERS` | `1` | `0` = skip the program-owned account check (saves `2 credits/token). |
+| `CHECK_PROGRAM_OWNERS` | `1` | `0` = skip the program-owned account check (saves about 2 credits per token). |
 | `PROGRAM_OWNER_TOP` | `200` | Largest owners checked (max 1000). |
 | `INSIDER_GRAPH` | `1` | `0` = do not fetch the RugCheck insider graph. |
 | `BAND_YELLOW_PCT` | `8` | Near-equal clusters in the 0.3%–1% band holding at least this % of supply -> yellow. |
@@ -180,7 +180,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-Every HTTP call is mocked: tests run offline and do not need a key. On this tree the suite reports **254 passed**.
+Every HTTP call is mocked: tests run offline and do not need a key. On this tree the suite reports **260 passed**.
 
 CI is [`.github/workflows/tests.yml`](.github/workflows/tests.yml): `ruff check .` and `pytest -q` on Python **3.10** and **3.12**.
 
