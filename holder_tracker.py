@@ -32,7 +32,7 @@ except ImportError:  # pragma: no cover
     load_dotenv = None
 
 BASE_DIR = Path(__file__).resolve().parent
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 
 # ============================================================
 # Cấu hình (đọc từ môi trường / .env)
@@ -174,6 +174,12 @@ class Config:
         self.labels_dir = BASE_DIR / "labels"
         self.tokens_file = BASE_DIR / "tokens.json"
         self.exclude_file = BASE_DIR / "exclude_wallets.txt"
+        # --- v1.4.2: an toàn hợp đồng, vùng 0,3%-1%, insider, tài khoản do chương trình sở hữu ---
+        self.insights_enabled = True          # INSIGHTS_ENABLED=0 để tắt cả khối v1.4.2
+        self.check_program_owners = True      # CHECK_PROGRAM_OWNERS=0: không gọi getMultipleAccounts (~2 credit/token)
+        self.program_owner_top = 200          # PROGRAM_OWNER_TOP: số chủ sở hữu lớn nhất được kiểm tra
+        self.insider_graph = True             # INSIDER_GRAPH=0: không lấy đồ thị insider RugCheck (chỉ hiện số mạng)
+        self.band_yellow_pct = 8.0            # BAND_YELLOW_PCT: các cụm số dư gần bằng nhau trong vùng 0,3%-1% giữ >= mức này -> Vàng
         self.data_dir = BASE_DIR / "holder_data"
         self.export_dir = BASE_DIR / "wallet_exports"
         self.lock_file = BASE_DIR / "holder_tracker.lock"
@@ -238,6 +244,11 @@ class Config:
         c.verdict_yellow_top10_pct = _env_float("VERDICT_YELLOW_TOP10_PCT", 30.0)
         c.label_files = os.environ.get("LABEL_FILES", "").strip()
         c.dev_tracer_dir = os.environ.get("DEV_TRACER_DIR", "").strip()
+        c.insights_enabled = os.environ.get("INSIGHTS_ENABLED", "1").strip() != "0"
+        c.check_program_owners = os.environ.get("CHECK_PROGRAM_OWNERS", "1").strip() != "0"
+        c.program_owner_top = min(1000, max(1, _env_int("PROGRAM_OWNER_TOP", 200)))
+        c.insider_graph = os.environ.get("INSIDER_GRAPH", "1").strip() != "0"
+        c.band_yellow_pct = max(0.0, _env_float("BAND_YELLOW_PCT", 8.0))
         return c
 
 
@@ -546,6 +557,7 @@ class CreditCounter:
         self.get_token_accounts_calls = 0
         self.get_token_supply_calls = 0
         self.other_rpc_calls = 0  # v1.4.0: getSignaturesForAddress / getTransaction (dò nguồn nạp dự phòng)
+        self.program_owner_calls = 0  # v1.4.2: getMultipleAccounts (tính vào other_rpc_calls, 1 credit/lần)
 
     @property
     def credits(self):
@@ -768,16 +780,22 @@ def fetch_dexscreener_pairs(session, mint, price_out=None):
     return out
 
 
-def fetch_rugcheck_known(session, mint):
+def fetch_rugcheck_known(session, mint, report_out=None):
     """knownAccounts của RugCheck. Trả về (loại_trừ, creator).
-    AMM/CLOB/LOCKER bị loại; CREATOR được giữ lại nhưng gắn nhãn."""
+    AMM/CLOB/LOCKER bị loại; CREATOR được giữ lại nhưng gắn nhãn.
+    v1.4.2: report_out (dict, tuỳ chọn) nhận lại chính phản hồi này ({"ok", "report"}) để khối an toàn hợp đồng
+    dùng lại, không gọi RugCheck lần hai."""
     try:
         resp = request_with_retry(
             session, "GET", f"https://api.rugcheck.xyz/v1/tokens/{mint}/report", timeout=30)
         data = resp.json() or {}
     except (ApiError, ValueError) as e:
         print(f"   ⚠️ RugCheck lỗi ({e}) - bỏ qua nguồn này.")
+        if report_out is not None:
+            report_out.update(ok=False, report=None)
         return {}, {}
+    if report_out is not None:
+        report_out.update(ok=isinstance(data, dict), report=data if isinstance(data, dict) else None)
     excluded, creators = {}, {}
     known = data.get("knownAccounts") or {}
     if isinstance(known, dict):
@@ -797,13 +815,14 @@ def fetch_rugcheck_known(session, mint):
     return excluded, creators
 
 
-def build_exclusions(session, cfg, mint, price_out=None):
+def build_exclusions(session, cfg, mint, price_out=None, report_out=None):
     """Trả về dict {địa chỉ: lý do}. Dùng để khớp CẢ owner lẫn token account.
-    price_out (tuỳ chọn): dict nhận giá DexScreener lấy từ cùng lần gọi."""
+    price_out (tuỳ chọn): dict nhận giá DexScreener lấy từ cùng lần gọi.
+    report_out (tuỳ chọn, v1.4.2): dict nhận lại báo cáo RugCheck đã lấy."""
     excl = dict(KNOWN_PROGRAM_IDS)
     excl.update(load_exclude_file(cfg.exclude_file))
     excl.update(fetch_dexscreener_pairs(session, mint, price_out))
-    rc_excl, creators = fetch_rugcheck_known(session, mint)
+    rc_excl, creators = fetch_rugcheck_known(session, mint, report_out)
     excl.update(rc_excl)
     for c in creators:  # creator vẫn được giữ, chỉ gắn nhãn
         if c in excl and excl[c] != "do bạn tự thêm":
@@ -1604,14 +1623,18 @@ def ordinary_net_pct(result, trend):
 
 
 def run_groups(session, cfg, symbol, mint, entries, exclusions, creators, counter=None, dist_warning=False,
-               getter=None, net_pct=None):
+               getter=None, net_pct=None, program_owned=None):
     """Nhóm cùng chủ + lịch sử nhóm + kết luận Đỏ/Vàng/Xanh. Không bao giờ làm hỏng lần quét:
     lỗi gì cũng chỉ báo và trả None."""
     if not getattr(cfg, "groups_enabled", True) or not entries:
         return None
     try:
         import holder_groups as hg
-        g = hg.analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, counter, getter)
+        if program_owned:
+            g = hg.analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, counter, getter,
+                                  program_owned=program_owned)
+        else:
+            g = hg.analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, counter, getter)
         g["verdict"] = hg.verdict(g, cfg, dist_warning, net_pct)
         return g
     except Exception as e:  # noqa: BLE001 - phần phụ, không được làm sập lần quét
@@ -1631,6 +1654,100 @@ def hg_report(g, symbol):
         return []
     import holder_groups as hg
     return hg.group_lines(g, symbol)
+
+
+# ============================================================
+# v1.4.2: an toàn hợp đồng, vùng 0,3%-1%, top 20/50, insider, tài khoản do chương trình sở hữu
+# ============================================================
+def run_insights(session, cfg, symbol, mint, snap, exclusions, report_info, counter=None):
+    """Khối v1.4.2. Không bao giờ làm hỏng lần quét: lỗi gì cũng chỉ báo và trả (None, {}).
+    Trả về (insights hoặc None, {địa chỉ do chương trình sở hữu: chương trình})."""
+    if not getattr(cfg, "insights_enabled", True):
+        return None, {}
+    try:
+        import holder_groups as hg
+        import holder_insights as hi
+        report_info = report_info or {}
+        report = report_info.get("report")
+        rc_ok = bool(report_info.get("ok"))
+        safety = hi.contract_safety(report, rc_ok)
+
+        before = counter.other_rpc_calls if counter is not None else 0
+        po = hi.check_program_owners(session, cfg, snap, counter)
+        if counter is not None:
+            counter.program_owner_calls += counter.other_rpc_calls - before
+        program_owned = dict(po.get("program_owned") or {})
+
+        ex = set(exclusions or ())
+        ex.update(snap.get("excluded_owners", []))
+        labels = hg.load_labels(cfg)
+        real, removed = hg.real_holder_view(snap, ex, labels, {}, program_owned)
+        supply = int(snap["supply_raw"])
+        dist = hi.holder_distribution(real, supply)
+
+        po_list = []
+        if program_owned:
+            cand, _ = hg.real_holder_view(snap, ex, labels, {})
+            po_list = sorted(((w, pct_of_supply(v, supply), program_owned[w]) for w, v in cand if w in program_owned),
+                             key=lambda x: -x[1])
+
+        graph = None
+        nets = report.get("insiderNetworks") if isinstance(report, dict) else None
+        if rc_ok and getattr(cfg, "insider_graph", True) and (nets or nets is None):
+            graph = hi.fetch_insider_graph(session, mint)
+        insiders = hi.insider_summary(report if rc_ok else None, graph, snap)
+
+        red, yellow = list(safety["red"]), list(safety["yellow"])
+        by = getattr(cfg, "band_yellow_pct", 8.0)
+        if dist["cluster_pct"] >= by and dist["clusters"]:
+            yellow.append(f"các cụm ví có số dư gần bằng nhau trong vùng 0,3%-1% giữ {dist['cluster_pct']:.1f}% tổng cung")
+        ins = {"safety": safety, "program_owners": po, "program_owned_list": po_list,
+               "program_owned_pct": sum(x[1] for x in po_list), "dist": dist, "removed": removed,
+               "insiders": insiders, "band_yellow_pct": by, "added_red": red, "added_yellow": yellow,
+               "groups_on": bool(getattr(cfg, "groups_enabled", True))}
+        return ins, program_owned
+    except Exception as e:  # noqa: BLE001 - phần phụ, không được làm sập lần quét
+        print(f"   ⚠️ [{symbol}] Không phân tích được khối an toàn hợp đồng / phân bổ: "
+              f"{redact(e, getattr(cfg, 'helius_api_key', ''))}")
+        return None, {}
+
+
+def finish_insights(ins, groups):
+    """Gộp cờ Đỏ/Vàng của khối v1.4.2 vào kết luận của khối nhóm ví."""
+    if not ins:
+        return
+    try:
+        import holder_insights as hi
+        base = (groups or {}).get("verdict") if groups else None
+        if not ins.get("groups_on"):
+            ins["final_verdict"] = None
+            return
+        ins["final_verdict"] = hi.merge_verdict(base, ins.get("added_red") or [], ins.get("added_yellow") or [])
+    except Exception:  # noqa: BLE001
+        ins["final_verdict"] = None
+
+
+def quick_verdict_lines(item):
+    """Dòng KẾT LUẬN NHANH: dùng kết luận đã gộp cờ v1.4.2 nếu có, không thì kết luận của khối nhóm ví."""
+    fv = (item.get("insights") or {}).get("final_verdict")
+    if fv and (fv.get("added_red") or fv.get("added_yellow")):
+        return [f"KẾT LUẬN NHANH: {fv['line_ref']}"]
+    g = item.get("groups") or {}
+    return [f"KẾT LUẬN NHANH: {g['verdict']['line_ref']}"] if g.get("verdict") else []
+
+
+def hi_report(ins):
+    if not ins:
+        return []
+    import holder_insights as hi
+    return hi.insight_lines(ins)
+
+
+def hi_console(ins):
+    if not ins:
+        return []
+    import holder_insights as hi
+    return hi.console_lines(ins)
 
 
 # ============================================================
@@ -1669,7 +1786,8 @@ def process_token(session, cfg, symbol, mint, counter, now=None):
             print("   Tăng MAX_PAGES trong .env nếu muốn quét đủ (công thức và ví dụ EXAMPLE: xem README).")
 
     price = empty_price()
-    exclusions, creators = build_exclusions(session, cfg, mint, price)
+    rc_report = {}
+    exclusions, creators = build_exclusions(session, cfg, mint, price, rc_report)
     if price["price_usd"] is None:
         print(f"   ⚠️ [{symbol}] Không lấy được giá DexScreener - lưu giá trống, ảnh chụp holder vẫn lưu.")
     snap = build_snapshot(mint, accounts, complete, supply_raw, decimals, exclusions, pages, price, now,
@@ -1722,10 +1840,17 @@ def process_token(session, cfg, symbol, mint, counter, now=None):
         state = f"CHƯA ĐỦ ({describe_incomplete(snap.get('incomplete_reason'))}{extra})"
     print(f"✅ [{symbol}] Đã lưu snapshot {cur_name}: {snap['holder_count']} ví, dữ liệu {state}.")
 
+    ins, program_owned = run_insights(session, cfg, symbol, mint, snap, exclusions, rc_report, counter)
+
     if not prev:
-        g = run_groups(session, cfg, symbol, mint, [(cur_name, snap)], exclusions, creators, counter)
+        g = run_groups(session, cfg, symbol, mint, [(cur_name, snap)], exclusions, creators, counter,
+                       program_owned=program_owned)
         for line in hg_console(g):
             print(f"   {line}")
+        finish_insights(ins, g)
+        for line in hi_report(ins):
+            if line.strip():
+                print(line)
         print(f"ℹ️ [{symbol}] Đây là mốc đầu tiên. Cần thêm 1 lần chạy nữa để đối soát.")
         return None
 
@@ -1738,7 +1863,12 @@ def process_token(session, cfg, symbol, mint, counter, now=None):
     result["cur_incomplete_reason"] = snap.get("incomplete_reason")
     result["groups"] = run_groups(session, cfg, symbol, mint, entries, exclusions, creators, counter,
                                   dist_warning=bool(result["trend"].get("dist_warning")),
-                                  net_pct=ordinary_net_pct(result, result["trend"]))
+                                  net_pct=ordinary_net_pct(result, result["trend"]),
+                                  program_owned=program_owned)
+    finish_insights(ins, result["groups"])
+    result["insights"] = ins
+    for line in hi_console(ins):
+        print(f"   {line}")
     if not result["cur_complete"] or not result["prev_complete"]:
         print(f"⚠️⚠️ [{symbol}] CẢNH BÁO: một hoặc cả hai mốc chưa đủ dữ liệu "
               f"(lần trước: {'ĐỦ' if result['prev_complete'] else 'CHƯA ĐỦ'}, "
@@ -1911,11 +2041,11 @@ def render_export(results, stamp):
             f"Dữ liệu lần trước: {'ĐỦ' if item['prev_complete'] else 'CHƯA ĐỦ'} | "
             f"lần này: {'ĐỦ' if item['cur_complete'] else 'CHƯA ĐỦ'}",
             *price_header_lines(item),
-            *([f"KẾT LUẬN NHANH: {item['groups']['verdict']['line_ref']}"]
-              if (item.get("groups") or {}).get("verdict") else []),
+            *quick_verdict_lines(item),
             "----------------------------------------------------", "",
             *summary_lines(item, symbol),
             *hg_report(item.get("groups"), symbol),
+            *hi_report(item.get("insights")),
             *trend_lines(item, symbol),
             "  [TOP VÍ GOM MẠNH (ACCUMULATING)]:",
         ]
@@ -2251,7 +2381,9 @@ def run_once(cfg, session=None, now=None):
         return []
     worst = len(tokens) * (cfg.max_pages * HELIUS_CREDITS_PER_GETTOKENACCOUNTS
                            + HELIUS_CREDITS_PER_GETTOKENSUPPLY
-                           + (2 * cfg.funder_helius_max if cfg.groups_enabled else 0))
+                           + (2 * cfg.funder_helius_max if cfg.groups_enabled else 0)
+                           + (2 if getattr(cfg, "insights_enabled", True)
+                              and getattr(cfg, "check_program_owners", True) else 0))
     print(f"ℹ️ {len(tokens)} token. Credit Helius tối đa có thể dùng lần này: {worst} "
           f"(MAX_PAGES={cfg.max_pages}, {HELIUS_CREDITS_PER_GETTOKENACCOUNTS} credit/trang).")
     counter = CreditCounter()
@@ -2263,7 +2395,8 @@ def run_once(cfg, session=None, now=None):
     print(f"\n💳 Ước tính credit Helius đã dùng lần này: {counter.credits} "
           f"({counter.get_token_accounts_calls} lần getTokenAccounts x {HELIUS_CREDITS_PER_GETTOKENACCOUNTS}"
           f" + {counter.get_token_supply_calls} lần getTokenSupply x {HELIUS_CREDITS_PER_GETTOKENSUPPLY}"
-          f" + {counter.other_rpc_calls} lần dò nguồn nạp x {HELIUS_CREDITS_PER_STANDARD_RPC}).")
+          f" + {counter.other_rpc_calls} lần RPC chuẩn khác (dò nguồn nạp, kiểm tra tài khoản do chương trình sở hữu: "
+          f"{counter.program_owner_calls} lần) x {HELIUS_CREDITS_PER_STANDARD_RPC}).")
     if not results:
         print("\n⚠️ Chưa có dữ liệu đối soát để báo cáo (cần ít nhất 2 lần quét hợp lệ).")
         return []

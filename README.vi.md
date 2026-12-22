@@ -130,6 +130,34 @@ Chạy lặp: `python holder_tracker.py --loop 3600` (khoảng cách tối thi�
 
 Tuỳ chọn: đặt `XAI_API_KEY=` trong `.env` để có bản tóm tắt Grok (mặc định tiếng Việt; thêm `--ai-lang en` để nhận bản tiếng Anh); các biến bên dưới dùng cho Gemini và Telegram.
 
+## An toàn hợp đồng và phân bổ ví thật (v1.4.2)
+
+Khối mới nằm trong báo cáo, ngay dưới phần "Ai thật sự đang cầm coin". Lần quét đầu tiên cũng in khối này ra màn hình. Chỉ để tham khảo, không phải tín hiệu mua/bán. Tắt cả khối bằng `INSIGHTS_ENABLED=0`.
+
+**1. An toàn hợp đồng** (đọc từ báo cáo RugCheck mà chương trình đã lấy để loại pool, **không gọi lại**, 0 credit Helius):
+- **Quyền mint** và **quyền đóng băng ví (freeze)**: còn hiệu lực thì kết luận **Đỏ**. RugCheck không có trường đó, hoặc RugCheck lỗi, thì ghi **"chưa kiểm tra được"** và không đổi kết luận.
+- **LP khóa/đốt**: chọn pool để xét như sau. Nếu pool có thanh khoản lớn nhất thuộc `pump_fun_amm`, `raydium_cpmm` hoặc `raydium_clmm` thì dùng pool đó. Nếu không, dùng pool lớn nhất thuộc ba loại này, nhưng chỉ khi nó chiếm ít nhất 10% tổng thanh khoản. Còn lại ghi **"chưa xác định được LP khóa"**. Pool được xét mà khóa dưới 50% thì **Vàng** (không bao giờ Đỏ vì LP). Không dùng ngưỡng 80%, và không cộng tỷ lệ khóa của mọi pool, vì một số loại pool (ví dụ Meteora DLMM) được RugCheck ghi 0% dù LP không hề mở.
+- **Token-2022**: có **phí chuyển** khác 0 thì **Vàng** và ghi mức phí. Có **permanentDelegate** (một địa chỉ được chuyển/đốt token của người khác) thì **Đỏ**. Có `transferHook`, `pausableConfig`, `defaultAccountState` thì ghi ra để biết.
+- Điểm rủi ro `score_normalised` và tên các cảnh báo của RugCheck chỉ để tham khảo.
+
+**2. Vùng 0,3%–1% nguồn cung** (chỉ ví thật, sau khi đã loại như phần "Ví thật"): số ví, tổng % vùng đang giữ, và các **cụm từ 3 ví trở lên có số dư gần bằng nhau** (sắp giảm dần, cụm mới bắt đầu khi số dư nhỏ hơn ví lớn nhất của cụm quá 1%). Các cụm cộng lại giữ từ `BAND_YELLOW_PCT` (mặc định 8%) thì **Vàng**. Vùng lớn **không** tự bị coi là xấu, vì coin lâu năm có nhiều holder cỡ vừa.
+
+**3. Top 20 và top 50 ví thật** hiện cạnh top 10. Chỉ để xem, không thêm ngưỡng kết luận.
+
+**4. Mạng insider của RugCheck**: lấy đồ thị công khai `/v1/tokens/{mint}/insiders/graph` (0 credit Helius), rồi cộng số dư **hiện tại** của các ví trong đồ thị theo lần quét này (ví nằm ở nhiều mạng chỉ tính một lần). Không lấy được đồ thị thì chỉ hiện số mạng và ghi rằng số liệu insider của RugCheck **có thể đã cũ**. Chương trình không dùng số "đang giữ" mà RugCheck ghi sẵn, vì số đó có thể cũ. Chỉ để tham khảo, không cộng vào dev/bundle.
+
+**5. Tài khoản do chương trình sở hữu** (bật mặc định): gọi `getMultipleAccounts` cho `PROGRAM_OWNER_TOP` (mặc định 200) chủ sở hữu lớn nhất, 100 địa chỉ mỗi lần, tức khoảng **2 credit Helius mỗi token**. Nếu tài khoản chủ sở hữu tồn tại và thuộc một chương trình (không phải System Program), ví đó được ghi **"do chương trình sở hữu"** (vault/escrow...), tách khỏi ví thật nhưng vẫn được liệt kê. Tài khoản không tồn tại thì **không** coi là vault. Tắt bằng `CHECK_PROGRAM_OWNERS=0`. Gọi lỗi thì chạy tiếp và ghi "chưa kiểm tra được".
+
+Các cờ Đỏ/Vàng mới được gộp vào kết luận: kết luận chỉ có thể giữ nguyên hoặc nặng hơn, không bao giờ nhẹ đi. Dòng **KẾT LUẬN NHANH** ở đầu token dùng kết luận đã gộp.
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `INSIGHTS_ENABLED` | `1` | `0` = tắt cả khối v1.4.2. |
+| `CHECK_PROGRAM_OWNERS` | `1` | `0` = không kiểm tra tài khoản do chương trình sở hữu (tiết kiệm `2 credit/token). |
+| `PROGRAM_OWNER_TOP` | `200` | Số chủ sở hữu lớn nhất được kiểm tra (tối đa 1000). |
+| `INSIDER_GRAPH` | `1` | `0` = không lấy đồ thị insider RugCheck. |
+| `BAND_YELLOW_PCT` | `8` | Các cụm số dư gần bằng nhau trong vùng 0,3%–1% giữ từ mức này (% supply) thì Vàng. |
+
 ## Cách hoạt động
 
 ```mermaid
@@ -197,7 +225,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-Mọi lời gọi HTTP đều được giả lập: test chạy không cần mạng và không cần khóa. Trên cây mã này, bộ test cho **225 passed**.
+Mọi lời gọi HTTP đều được giả lập: test chạy không cần mạng và không cần khóa. Trên cây mã này, bộ test cho **254 passed**.
 
 CI nằm ở [`.github/workflows/tests.yml`](.github/workflows/tests.yml): chạy `ruff check .` và `pytest -q` trên Python **3.10** và **3.12**.
 

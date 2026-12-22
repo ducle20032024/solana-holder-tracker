@@ -359,8 +359,9 @@ def funder_from_tx(tx, wallet):
 # ============================================================
 # 1. Ví thật
 # ============================================================
-def real_holder_view(snap, ex, labels, info):
-    """Trả về (danh sách ví thật [(ví, số dư thô)] lớn -> nhỏ, {lý do loại: số ví})."""
+def real_holder_view(snap, ex, labels, info, program_owned=None):
+    """Trả về (danh sách ví thật [(ví, số dư thô)] lớn -> nhỏ, {lý do loại: số ví}).
+    program_owned (v1.4.2, tuỳ chọn): địa chỉ mà tài khoản chủ sở hữu thuộc một chương trình (vault/escrow)."""
     removed = {}
     real = []
     for w, v in snap["holders"].items():
@@ -376,6 +377,8 @@ def real_holder_view(snap, ex, labels, info):
             why = "ví sàn/dịch vụ (file nhãn)"
         elif (info.get(w) or {}).get("pool"):
             why = "pool (GMGN)"
+        elif program_owned and w in program_owned:
+            why = "do chương trình sở hữu"
         if why:
             removed[why] = removed.get(why, 0) + 1
         else:
@@ -747,7 +750,8 @@ def _chain_snaps(entries, cfg):
     return [sn for _, sn in comp[-2:]] if len(comp) >= 2 else []
 
 
-def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, counter=None, getter=None):
+def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, counter=None, getter=None,
+                   program_owned=None):
     """entries: (tên, snap) cũ -> mới, phần tử cuối là ảnh chụp hiện tại. Trả về dict kết quả.
     getter: hàm GET GMGN (để test); None = mặc định (curl_cffi, có ngắt mạch) nếu GMGN_ENABLED, ngược lại tắt GMGN."""
     if getter is None and cfg.gmgn_enabled:
@@ -773,14 +777,14 @@ def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, co
                 i = dict(i, funder=old["funder"], funder_name=old.get("funder_name"), src=old.get("src"))
             info[w] = i
 
-    real, removed = real_holder_view(cur, ex, labels, info)
+    real, removed = real_holder_view(cur, ex, labels, info, program_owned)
     real_set = {w for w, _ in real}
     prev_snap = entries[-2][1] if len(entries) >= 2 and entries[-2][1].get("complete") is True else None
     k = cfg.group_top_k
     top_now = [w for w, _ in real[:k]]
     top_prev = []
     if prev_snap:
-        prev_real, _ = real_holder_view(prev_snap, ex, labels, info)
+        prev_real, _ = real_holder_view(prev_snap, ex, labels, info, program_owned)
         top_prev = [w for w, _ in prev_real[:k]]
     # Ví dev nằm NGOÀI top-K vẫn phải được xét: ví tạo token, ví được ví tạo token nạp SOL, ví dev-tracer (còn giữ coin).
     extra = [c for c in creators if c in real_set] + sorted(

@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.4.2
+
+More useful results per credit. Reference only, not a buy signal. Code only; no data.
+
+- **Contract safety block** from the RugCheck report already fetched (no second call, 0 Helius credits): mint and freeze
+  authority (active -> red; missing field or RugCheck failure -> "chưa kiểm tra được", conclusion unchanged); LP locked of the
+  largest reliable pool (`pump_fun_amm`, `raydium_cpmm`, `raydium_clmm`), falling back to the largest reliable pool holding at
+  least 10% of liquidity when the largest pool is another type, otherwise "chưa xác định được LP khóa"; under 50% locked -> yellow,
+  never red. Token-2022: non-zero transfer fee -> yellow with the fee shown; permanentDelegate -> red; transferHook,
+  pausableConfig and defaultAccountState shown when set. RugCheck score and risk names for reference.
+- **0.3%–1% supply band** of real wallets: wallet count, total %, clusters of 3+ wallets within 1% of the cluster's largest
+  balance; clusters together holding >= `BAND_YELLOW_PCT` (8%) -> yellow. A large band alone is never red.
+- **Top 20 and top 50 real wallets** shown next to top 10 (display only).
+- **RugCheck insider networks**: fetches the public insider graph and sums members' current balances from this scan,
+  deduplicated across networks. If the graph is unavailable, only the network count is shown with a note that RugCheck data may
+  be stale. RugCheck's recorded holding is never shown as the current %.
+- **Program-owned accounts**: optional `getMultipleAccounts` on the `PROGRAM_OWNER_TOP` (200) largest owners (`2 credits per
+  token, counted in the credit estimate). Owner accounts owned by a program other than the System Program are labelled
+  "do chương trình sở hữu", removed from real wallets (group analysis too) and listed separately. Missing accounts are not
+  vaults. `CHECK_PROGRAM_OWNERS=0` turns it off; on failure the scan continues and says it could not be checked.
+- New flags are merged into the conclusion and the "KẾT LUẬN NHANH" line; the level can only stay or become more severe.
+- New settings: `INSIGHTS_ENABLED`, `CHECK_PROGRAM_OWNERS`, `PROGRAM_OWNER_TOP`, `INSIDER_GRAPH`, `BAND_YELLOW_PCT`.
+- 29 new tests (offline, synthetic addresses only). Suite: 254 passed. The shared fake HTTP session in the tests answers the
+  two new calls with an error unless a test provides a response, so older queued responses are not consumed.
+
 ## 1.4.1
 
 Fixes found after a real run (a large token's scan was thrown away, and one report contradicted itself). Code only; no data.

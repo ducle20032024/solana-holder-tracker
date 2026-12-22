@@ -36,6 +36,20 @@ class FakeSession:
 
     def request(self, method, url, **kw):
         self.calls.append((method, url, kw))
+        # v1.4.2: các lần gọi MỚI (đồ thị insider RugCheck, getMultipleAccounts) không lấy phản hồi từ hàng đã xếp
+        # của test cũ, trừ khi test tự đặt sẵn (graph_response / multi_response). Mặc định: trả lỗi -> "chưa kiểm tra được".
+        if "insiders/graph" in str(url) and not getattr(self, "graph_from_queue", False):
+            r = getattr(self, "graph_response", None) or FakeResp(404)
+            if isinstance(r, Exception):
+                raise r
+            return r
+        body = kw.get("json")
+        if isinstance(body, dict) and body.get("method") == "getMultipleAccounts" \
+                and not getattr(self, "multi_from_queue", False):
+            r = getattr(self, "multi_response", None) or FakeResp(404)
+            if isinstance(r, Exception):
+                raise r
+            return r
         r = self.responses.pop(0)
         if isinstance(r, Exception):
             raise r

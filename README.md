@@ -89,6 +89,30 @@ To run on a schedule: `python holder_tracker.py --loop 3600` (minimum interval i
 
 Optional: set `XAI_API_KEY=` in `.env` for a Grok summary (`python holder_tracker.py --once --ai-lang en` for an English summary; the default is Vietnamese), or see the variables below for Gemini and Telegram.
 
+## Contract safety and real-holder distribution (v1.4.2)
+
+A new block in the report, right below "Who really holds the coin". The first scan also prints it to the screen. Reference only, not a buy signal. Turn the whole block off with `INSIGHTS_ENABLED=0`.
+
+1. **Contract safety**, read from the RugCheck report the program already fetches to exclude pools (no second call, 0 Helius credits):
+   - **Mint authority** and **freeze authority**: if either is still active the conclusion is **red**. If RugCheck does not return the field, or RugCheck failed, the report says "chưa kiểm tra được" (could not check) and the conclusion is not changed.
+   - **LP locked/burned**: if the market with the largest liquidity is `pump_fun_amm`, `raydium_cpmm` or `raydium_clmm`, that market is used. Otherwise the largest market of those three types is used, but only if it holds at least 10% of total liquidity. Otherwise the report says the locked LP could not be determined. If the checked pool is under 50% locked, the result is **yellow** (never red because of LP). No 80% threshold, and no lock ratio summed over all pools, because some pool types (for example Meteora DLMM) are reported by RugCheck as 0% locked.
+   - **Token-2022**: a non-zero **transfer fee** makes the result **yellow** and the fee is shown. A **permanentDelegate** makes it **red**. `transferHook`, `pausableConfig` and `defaultAccountState` are shown when set.
+   - RugCheck `score_normalised` and risk names are shown for reference only.
+2. **0.3%–1% supply band** (real wallets only): number of wallets, total % held, and clusters of 3 or more wallets with nearly equal balances (sorted descending; a new cluster starts when a balance is more than 1% below the largest balance of the cluster). If the clusters together hold at least `BAND_YELLOW_PCT` (default 8%), the result is **yellow**. A large band alone is never treated as bad.
+3. **Top 20 and top 50 real wallets** next to top 10, display only.
+4. **RugCheck insider networks**: the public graph `/v1/tokens/{mint}/insiders/graph` (0 Helius credits) is fetched and the members' **current** balances are summed from this scan (a wallet in several networks counts once). If the graph cannot be fetched, only the network count is shown, with a note that RugCheck's insider data may be stale. Reference only; not added to dev/bundle.
+5. **Program-owned accounts** (on by default): `getMultipleAccounts` for the `PROGRAM_OWNER_TOP` (default 200) largest owners, 100 per call, about **2 Helius credits per token**. An owner account that exists and belongs to a program other than the System Program is labelled "do chương trình sở hữu" (program-owned), separated from real wallets but still listed. A missing account is not treated as a vault. Turn off with `CHECK_PROGRAM_OWNERS=0`. If the call fails, the scan continues and says it could not be checked.
+
+New red/yellow flags are merged into the conclusion: it can stay the same or become more severe, never less.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `INSIGHTS_ENABLED` | `1` | `0` = turn off the whole v1.4.2 block. |
+| `CHECK_PROGRAM_OWNERS` | `1` | `0` = skip the program-owned account check (saves `2 credits/token). |
+| `PROGRAM_OWNER_TOP` | `200` | Largest owners checked (max 1000). |
+| `INSIDER_GRAPH` | `1` | `0` = do not fetch the RugCheck insider graph. |
+| `BAND_YELLOW_PCT` | `8` | Near-equal clusters in the 0.3%–1% band holding at least this % of supply -> yellow. |
+
 ## How it works
 
 ```mermaid
@@ -156,7 +180,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-Every HTTP call is mocked: tests run offline and do not need a key. On this tree the suite reports **225 passed**.
+Every HTTP call is mocked: tests run offline and do not need a key. On this tree the suite reports **254 passed**.
 
 CI is [`.github/workflows/tests.yml`](.github/workflows/tests.yml): `ruff check .` and `pytest -q` on Python **3.10** and **3.12**.
 

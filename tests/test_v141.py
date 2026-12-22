@@ -246,7 +246,7 @@ def test_group_lines_use_less_than_001_percent(cfg):
 
 
 def test_version_is_141():
-    assert ht.VERSION == "1.4.1"
+    assert ht.VERSION == "1.4.2"
 
 
 def test_process_token_end_to_end_green_gom_becomes_yellow_when_ordinary_net_declines(tmp_path, monkeypatch):
