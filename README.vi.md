@@ -158,6 +158,15 @@ Các cờ Đỏ/Vàng mới được gộp vào kết luận: kết luận chỉ
 | `INSIDER_GRAPH` | `1` | `0` = không lấy đồ thị insider RugCheck. |
 | `BAND_YELLOW_PCT` | `8` | Các cụm số dư gần bằng nhau trong vùng 0,3%–1% giữ từ mức này (% supply) thì Vàng. |
 
+## Gom hay xả và tiềm năng nhóm đang gom (v1.4.3)
+
+- **Ngay ở lần quét đầu**, chương trình đọc số liệu mua/bán/chuyển mà GMGN đã trả trong danh sách holder (0 credit Helius thêm) và gắn nhãn cho từng ví thật và từng nhóm: *nhận chuyển vào, không tự mua*, *đã bán bớt* (đã bán từ 10% trở lên), *đã mua rồi chuyển bớt đi* (chuyển đi từ 30% lượng đã mua, có ghi tỷ lệ; chuyển đi không có nghĩa là xả, vì token có thể sang ví khác của cùng chủ), *mua thêm*, *đã mua và chưa bán*, *chưa rõ*.
+- Danh sách GMGN thường chỉ có 50 ví dù xin 100, nên ví ngoài danh sách ghi *ngoài danh sách GMGN (N ví đầu): chưa rõ*.
+- Có từ 2 lần quét đủ dữ liệu thì so sánh số dư là căn cứ chính, nhãn GMGN ghi bên cạnh để đối chiếu.
+- **Tiềm năng nhóm đang gom**: một dòng cho mỗi nhóm hoặc ví đứng riêng đang gom, dùng lịch sử GMGN 30 ngày, thời gian giữ coin này và % đã bán trên coin này. Nhóm đang gom được tra trước. Nhóm không ví nào lời và lỗ đã chốt thì ghi *có dấu hiệu chuyên xả / lịch sử lỗ*.
+- **Kết luận** nói riêng hai lớp: nhóm/ví lớn đang gom, và số dư ví thường (cả cửa sổ và khoảng mới nhất, có ngày).
+- Cuối khối có **3 dòng tóm tắt**: ai đang cầm, gom hay xả, nhóm đang gom có tiềm năng không. Chỉ để tham khảo, không phải tín hiệu mua.
+
 ## Cách hoạt động
 
 ```mermaid

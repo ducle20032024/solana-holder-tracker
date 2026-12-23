@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.4.3
+
+Phân tích holder ngay từ lần quét đầu: gom hay xả, và tiềm năng của nhóm đang gom. Chỉ để tham khảo. Không thêm credit Helius
+(dùng phản hồi GMGN token_holders mà chương trình đã tải sẵn).
+
+- **Nhãn gom/xả theo GMGN** cho từng ví thật và từng nhóm cùng chủ có trong danh sách GMGN: "nhận chuyển vào, không tự mua"
+  (mua = 0 nhưng nhận chuyển vào > 0; không bao giờ gọi là gom), "đã bán bớt" (sell_amount_percentage >= 0.10, tức 10%; GMGN trả
+  dạng phân số 0..1), "đã mua rồi chuyển bớt đi" (bán < 10% nhưng chuyển đi >= 30% lượng đã mua; luôn ghi kèm
+  "đã chuyển đi X% lượng đã mua", giữ chữ "chuyển", không gọi là "xả" trừ khi số dư giữa các lần quét giảm), "mua thêm",
+  "đã mua và chưa bán", "chưa rõ". Nhóm: cộng số liệu các thành viên có trong danh sách; nếu chỉ có một phần thì ghi
+  "GMGN có k/n ví của nhóm". Danh sách GMGN đã lưu chỉ có 50 dòng dù URL xin limit=100, nên báo cáo ghi
+  "ngoài danh sách GMGN (N ví đầu)" theo số dòng thực nhận; ví ngoài danh sách là "chưa rõ".
+- Khi có từ 2 lần quét ĐỦ dữ liệu, so sánh số dư giữa các lần quét vẫn là căn cứ chính; nhãn GMGN ghi bên cạnh để đối chiếu,
+  lệch nhau thì hiện cả hai. Nhãn GMGN không đổi mức Đỏ/Vàng/Xanh.
+- **Tiềm năng nhóm đang gom**: mỗi nhóm hoặc ví đứng riêng đang gom (theo so sánh số dư, hoặc theo nhãn GMGN khi chưa có cặp
+  lần quét) có một dòng: có lịch sử lời / có dấu hiệu chuyên xả / lịch sử lẫn lộn / chưa đủ dữ liệu, kèm số liệu GMGN 30 ngày,
+  thời gian đã giữ coin này và % đã bán trên coin này. Lịch sử GMGN được tra cho nhóm/ví đang gom trước, rồi mới tới các nhóm
+  lớn nhất; TRACK_MAX_LOOKUPS vẫn là 12. Khi thiếu lịch sử, báo cáo ghi lý do.
+- **Lịch sử lỗ rõ**: nhóm có số liệu GMGN, không ví nào lời và tổng lời/lỗ đã chốt âm, trước đây ghi "lịch sử lẫn lộn"
+  (vì một ví chỉ bị coi là "lỗ" khi tỷ lệ thắng < 30%). Nay ghi "có dấu hiệu chuyên xả / lịch sử lỗ" kèm số.
+  Lưu ý: nhãn này dùng chung với quy tắc kết luận sẵn có "nhóm có dấu hiệu chuyên xả", nên mức kết luận có thể nặng hơn như
+  quy tắc đó đã quy định.
+- **Kết luận nói riêng hai lớp**: câu kết luận thêm "Nhóm/ví lớn đang gom: ..." và "Số dư ví thường giảm ròng/không giảm ròng
+  (cả cửa sổ <ngày>: ...; khoảng mới nhất <ngày>: ...)", thay vì chỉ nói số dư ví thường giảm. Nhận định xu hướng không còn
+  câu "không đưa nhận định gom dù có vài ví riêng lẻ tăng số dư"; nó nói ví lớn đang gom và phần còn lại đang giảm, kèm số
+  cả cửa sổ và khoảng mới nhất có ngày. Mức Đỏ/Vàng/Xanh giữ nguyên quy tắc cũ.
+- **Ví bị loại**: xét PDA trước danh sách loại trừ, nên khối nhóm ví và khối v1.4.2 chia số ví bị loại giống nhau
+  (trước đây Warren 187 PDA + 87 pool so với 194 + 80). Tổng số ví bị loại không đổi.
+- **3 dòng tóm tắt** cuối khối: ai đang cầm, gom hay xả, nhóm đang gom có tiềm năng không, kèm "(tham khảo, không phải tín hiệu mua)".
+- Không có cài đặt mới. Test mới: tests/test_v143.py.
+
 ## 1.4.2
 
 ### 1.4.2 review fixes (r2)

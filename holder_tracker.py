@@ -32,7 +32,7 @@ except ImportError:  # pragma: no cover
     load_dotenv = None
 
 BASE_DIR = Path(__file__).resolve().parent
-VERSION = "1.4.2"
+VERSION = "1.4.3"
 
 # ============================================================
 # Cấu hình (đọc từ môi trường / .env)
@@ -1516,8 +1516,25 @@ def analyze_trend(entries, exclusions, cfg=None):
         if out["dist_warning"]:
             concl.append("Không đưa nhận định gom vì đang có cảnh báo xả.")
         elif net_negative:
-            concl.append("Số dư các ví thường đang giảm ròng, nên không đưa nhận định gom"
-                         + (" dù có vài ví riêng lẻ tăng số dư." if signal else "."))
+            # v1.4.3: nói riêng hai lớp thay vì bỏ nhận định gom; ghi cả cửa sổ và khoảng mới nhất kèm ngày.
+            nets = [f"cả cửa sổ {pretty_stamp(window['from'])} -> {pretty_stamp(window['to'])}: "
+                    f"{window['net_pct']:+.2f}% supply"]
+            if out["last"] and out["last"]["from"] != window["from"]:
+                nets.append(f"khoảng mới nhất {pretty_stamp(out['last']['from'])} -> {pretty_stamp(out['last']['to'])}: "
+                            f"{out['last']['net_pct']:+.2f}% supply")
+            top = out["bands"][0] if out["bands"] else None
+            ups = []
+            if top and len(top["series_pct"]) >= 2 and top["series_pct"][-1] > top["series_pct"][0]:
+                ups.append(f"{top['label']} tăng {top['series_pct'][0]:.2f}% -> {top['series_pct'][-1]:.2f}%")
+            if accs:
+                ups.append(f"{len(accs)} ví gom dần")
+            if signal:
+                concl.append("Ví lớn đang gom: " + (", ".join(ups) if ups else "có ví hoặc nhóm hạng tăng số dư")
+                             + ". Số dư ví thường giảm ròng (" + "; ".join(nets) + "), tức phần còn lại đang giảm. "
+                             "Hai lớp này đi ngược nhau, cần xem cả hai.")
+            else:
+                concl.append("Số dư ví thường giảm ròng (" + "; ".join(nets) + "); chưa thấy ví hoặc nhóm hạng nào "
+                             "tăng số dư qua ít nhất 2 khoảng.")
         elif not signal:
             concl.append("Chưa thấy ví hoặc nhóm hạng nào tăng số dư qua ít nhất 2 khoảng.")
         elif pc is None:
@@ -1604,6 +1621,24 @@ def _cfg_drop(tr):
 # ============================================================
 # v1.4.0: ai thật sự đang cầm coin (xem holder_groups.py)
 # ============================================================
+def add_trend_context(g, trend, cfg, dist_warning=False, net_pct=None):
+    """v1.4.3: đưa số xu hướng (hạng 1–50, ví gom dần, chênh lệch ví thường cả cửa sổ / khoảng mới nhất) vào
+    khối nhóm ví rồi tính lại câu kết luận để nói riêng hai lớp. Mức Đỏ/Vàng/Xanh không đổi vì cùng đầu vào."""
+    if not g:
+        return
+    try:
+        import holder_groups as hg
+        tr = trend or {}
+        bands = tr.get("bands") or []
+        top50 = bands[0] if bands and str(bands[0].get("label", "")).startswith("hạng 1") else None
+        w, last = tr.get("window"), tr.get("last")
+        g["trend_ctx"] = {"top50": top50, "accumulator_count": tr.get("accumulator_count") if tr.get("enough") else 0,
+                          "window": w, "last": last}
+        g["verdict"] = hg.verdict(g, cfg, dist_warning, net_pct)
+    except Exception as e:  # noqa: BLE001 - phần phụ
+        print(f"   ⚠️ Không thêm được số xu hướng vào kết luận nhóm ví: {redact(e, cfg.helius_api_key)}")
+
+
 def ordinary_net_pct(result, trend):
     """Chênh lệch ròng số dư ví thường (% supply) dùng để hạ kết luận 'đang gom'. Lấy giá trị nhỏ nhất của
     cả cửa sổ và khoảng mới nhất (cùng quy tắc với câu nhận định xu hướng); chưa có xu hướng thì dùng bản tổng kết
@@ -1871,6 +1906,8 @@ def process_token(session, cfg, symbol, mint, counter, now=None):
                                   dist_warning=bool(result["trend"].get("dist_warning")),
                                   net_pct=ordinary_net_pct(result, result["trend"]),
                                   program_owned=program_owned)
+    add_trend_context(result["groups"], result["trend"], cfg,
+                      bool(result["trend"].get("dist_warning")), ordinary_net_pct(result, result["trend"]))
     finish_insights(ins, result["groups"])
     result["insights"] = ins
     for line in hi_console(ins):

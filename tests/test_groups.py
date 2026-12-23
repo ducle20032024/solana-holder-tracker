@@ -394,7 +394,8 @@ def test_verdict_green_wording(cfg):
     assert "Xanh" not in v["line"] and "ví độc lập đang gom" in v["line"].lower()
     grp = {"kind": "funder", "pct": 4.0, "move": {"status": "gom"}, "track": {"status": "tiem_nang"}}
     v = hg.verdict(_g(groups=[grp], independent_move={"status": "yen"}), cfg)
-    assert "lịch sử lời" not in v["line"] and "đang gom" not in v["line"]
+    # v1.4.3: kết luận được nói nhóm đang gom (yêu cầu 23/12), nhưng vẫn không nhắc "lịch sử lời"
+    assert "lịch sử lời" not in v["line"] and "1 nhóm cùng chủ đang gom" in v["line"]
     assert v["line_ref"].endswith("(tham khảo, không phải tín hiệu mua)")
 
 
@@ -606,7 +607,7 @@ def test_default_config_never_points_at_real_data_in_tests():
 
 
 def test_version():
-    assert ht.VERSION == "1.4.2"
+    assert ht.VERSION == "1.4.3"
 
 
 # ---------- ví dev ngoài top-K, gom/xả giả, Helius thất bại ----------

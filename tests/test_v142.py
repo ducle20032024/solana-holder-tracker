@@ -403,7 +403,7 @@ def test_config_new_settings_from_env(monkeypatch):
 
 
 def test_version_is_142():
-    assert ht.VERSION == "1.4.2"
+    assert ht.VERSION == "1.4.3"
     assert json.dumps(hi.RELIABLE_LP_TYPES)
 
 

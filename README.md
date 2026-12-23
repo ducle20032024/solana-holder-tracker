@@ -113,6 +113,16 @@ New red/yellow flags are merged into the conclusion: it can stay the same or bec
 | `INSIDER_GRAPH` | `1` | `0` = do not fetch the RugCheck insider graph. |
 | `BAND_YELLOW_PCT` | `8` | Near-equal clusters in the 0.3%–1% band holding at least this % of supply -> yellow. |
 
+## Accumulation, distribution and potential of accumulating groups (v1.4.3)
+
+- **From the first scan**, the program reads the buy/sell/transfer fields GMGN already returns in the holder list (no extra Helius credits) and labels each real wallet and same-owner group: *nhận chuyển vào, không tự mua* (received by transfer, did not buy; never called accumulation), *đã bán bớt* (sold at least 10%; GMGN's sell_amount_percentage is a fraction 0..1), *đã mua rồi chuyển bớt đi* (bought, sold little, transferred out at least 30% of what was bought; the share is printed; transferring out is not the same as selling, since tokens may go to another wallet of the same owner), *mua thêm* (bought more), *đã mua và chưa bán* (bought and not sold), *chưa rõ* (unknown).
+- Saved GMGN lists hold 50 rows even when the URL asks for limit=100, so uncovered wallets are reported as *ngoài danh sách GMGN (N ví đầu)* with the actual N.
+- With at least 2 complete scans, the balance comparison stays the main basis and the GMGN label is shown next to it as a cross-check. GMGN labels do not change the red/yellow/green level.
+- **Potential of accumulating groups**: one line per accumulating group or standalone wallet, using GMGN 30-day history, time held on this coin and % sold on this coin. Accumulating groups are looked up first; TRACK_MAX_LOOKUPS stays 12. A group whose checked wallets have no profitable wallet and a negative total realized profit is now *có dấu hiệu chuyên xả / lịch sử lỗ* instead of *lịch sử lẫn lộn*.
+- **The conclusion states both layers**: large groups/wallets that are accumulating, and ordinary-wallet balances (whole window and latest interval, with dates).
+- The excluded-wallet split is now the same in the group block and the v1.4.2 block (PDA checked before the exclusion list).
+- The block ends with **3 summary lines**: who is holding, accumulating or distributing, and whether the accumulating groups have potential. Reference only, not a buy signal.
+
 ## How it works
 
 ```mermaid
