@@ -1063,6 +1063,7 @@ def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, co
     return {
         "data_ok": data_ok, "gmgn_ok": gm_live, "gmgn_stop": gmgn_stop,
         "complete": cur.get("complete") is True,
+        "incomplete_reason": cur.get("incomplete_reason"),   # v1.4.3 r9: chỉ để in dòng lưu ý
         "real_count": len(real), "removed": removed, "removed_total": sum(removed.values()),
         "top10_raw_pct": top_pct(all_sorted, 10, supply),
         "top10_real_pct": top_pct(real, 10, supply), "top_k": k,
@@ -1485,6 +1486,14 @@ def _flow_line(e, fa):
     return s
 
 
+def incomplete_note_lines(g):
+    """v1.4.3 r9: ảnh chụp hiện tại CHƯA ĐỦ -> một dòng lưu ý ngay trước [GOM HAY XẢ]. Chỉ hiển thị."""
+    if not g or g.get("complete") is not False or not g.get("flow_analysis"):
+        return []
+    why = ht.describe_incomplete(g.get("incomplete_reason")) or "lý do không rõ"
+    return [f"  - Lưu ý: dữ liệu holder CHƯA ĐỦ ({why}); % và nhãn dưới đây tính trên phần đã quét.", ""]
+
+
 def flow_lines(g):
     fa = g.get("flow_analysis")
     if not fa:
@@ -1748,6 +1757,7 @@ def group_lines(g, symbol="", max_groups=6):
         lines.append(f"  - (+{len(g['groups']) - max_groups} nhóm nhỏ hơn)")
     lines.append(f"  - {MSG_GROUP_LIMITS}")
     lines.append("")
+    lines += incomplete_note_lines(g)   # v1.4.3 r9
     lines += flow_lines(g)          # v1.4.3
     lines += summary3_lines(g)      # v1.4.3
     return lines

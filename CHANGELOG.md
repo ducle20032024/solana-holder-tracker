@@ -2,6 +2,13 @@
 
 ## 1.4.3
 
+### Vòng 9
+
+- **Lưu ý khi dữ liệu holder CHƯA ĐỦ.** Nếu ảnh chụp hiện tại chưa đủ (bị cắt ở MAX_PAGES, dừng sớm, thiếu hoặc vượt tổng cung),
+  báo cáo thêm một dòng ngay trước mục [GOM HAY XẢ]: "Lưu ý: dữ liệu holder CHƯA ĐỦ (<lý do>); % và nhãn dưới đây tính trên
+  phần đã quét." Lý do lấy từ `describe_incomplete`. Áp dụng ở mọi nơi in khối nhóm ví: màn hình lần quét đầu, file
+  FIRST_SCAN và báo cáo đối soát. Ảnh chụp đủ dữ liệu thì không có dòng này. Chỉ đổi hiển thị; kết luận và nhãn không đổi.
+
 ### Vòng 8
 
 - **Lần quét đầu in và lưu đủ báo cáo.** Trước đây lần quét đầu chỉ in dòng kết luận ngắn và khối an toàn hợp đồng,
