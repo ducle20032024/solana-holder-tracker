@@ -1825,7 +1825,7 @@ def _move_str(m, short_pair=False, short_secs=None, short_gap=2.0):
         # r13: hai lần quét sát nhau -> không ghi "gần như đứng yên"/"đang gom"/"đang xả" như kết luận theo số dư.
         when = f"hai lần quét chỉ cách {ht.format_gap(short_secs)}" if short_secs is not None else "hai lần quét quá sát nhau"
         return (f"chưa xét biến động số dư ({when}, chưa đủ {short_gap:g} giờ để kết luận gom hay xả; "
-                f"số dư đổi {m['net_pct']:+.2f}% qua {n} lần quét)")
+                f"số dư đổi {ht.fmt_signed_pct_change(m['net_pct'], 2)}% qua {n} lần quét)")
     s = f"{MOVE_TEXT[m['status']]} ({whole}, khoảng mới nhất {m['last_pct']:+.2f}%)"
     return s
 

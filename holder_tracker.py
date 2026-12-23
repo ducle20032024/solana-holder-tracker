@@ -956,6 +956,36 @@ def fmt_pct(x, nd=2):
     return f"{x:.{nd}f}%"
 
 
+
+PCT_TINY_MAX_DECIMALS = 10   # r16: giới hạn số chữ số thập phân khi hiện phần trăm thay đổi rất nhỏ
+
+
+def fmt_signed_pct_change(x, nd=4, max_nd=PCT_TINY_MAX_DECIMALS):
+    """v1.4.3 r16: phần trăm thay đổi có dấu, mặc định nd chữ số. Nếu giá trị khác 0 nhưng làm tròn nd chữ số thành
+    0 thì thêm dần chữ số thập phân tới khi thấy giá trị khác 0 (tối đa max_nd). Vẫn quá nhỏ thì ghi
+    "+<0.000001%" / "-<0.000001%". Bằng 0 thật (None giữ như cũ: "+0.0000") giữ dạng cũ "+0.0000%".
+    Chỉ đổi hiển thị, không đổi giá trị."""
+    if x is None:
+        return f"{0:+.{nd}f}"
+    x = float(x)
+    if x == 0 or round(abs(x), nd) != 0:
+        return f"{x:+.{nd}f}"
+    d = nd + 1
+    while d <= max_nd:
+        if round(abs(x), d) != 0:
+            return f"{x:+.{d}f}"
+        d += 1
+    return ("+" if x > 0 else "-") + f"<{10 ** -6:.6f}"
+
+
+def fmt_down_total_pct(x, nd=4):
+    """v1.4.3 r16: 'tổng giảm' trong báo cáo. Bằng 0 thật -> "0.0000%" không dấu (không hiểu là tăng);
+    khác 0 thì như fmt_signed_pct_change."""
+    if x is not None and float(x) == 0:
+        return f"{0:.{nd}f}"
+    return fmt_signed_pct_change(x, nd)
+
+
 def _add_incomplete_reason(snap, reason):
     snap["complete"] = False
     old = snap.get("incomplete_reason")
@@ -1624,7 +1654,7 @@ def trend_lines(item, symbol):
         for a in tr["accumulators"]:
             start_rank = f"#{a['rank_start']}" if a["rank_start"] else "chưa giữ"
             lines.append(f"    Ví: {a['wallet']} | hạng nay #{a['rank_current']} (đầu chuỗi {start_rank}) | "
-                         f"{a['start']:,.2f} -> {a['current']:,.2f} {symbol} ({a['pct_supply_diff']:+.4f}% supply)")
+                         f"{a['start']:,.2f} -> {a['current']:,.2f} {symbol} ({fmt_signed_pct_change(a['pct_supply_diff'])}% supply)")
             lines.append(f"    Soi ví: https://solscan.io/account/{a['wallet']}")
         for g in tr["groups"]:
             pat = "".join("↑" if x else "·" for x in g["pattern"])
@@ -2033,7 +2063,7 @@ def summary_lines(item, symbol):
         "  [TỔNG KẾT - toàn bộ ví đổi số dư, không chỉ top]:",
         f"  - Ví tăng: {sm['up_count']} (trong đó ví mới: {sm['new_count']}) | "
         f"ví giảm: {sm['down_count']} (bán sạch hoặc gần sạch: {sm['exit_count']})",
-        f"  - Tổng tăng {sm['up_pct']:+.4f}% | tổng giảm {sm['down_pct']:+.4f}% | "
+        f"  - Tổng tăng {fmt_signed_pct_change(sm['up_pct'])}% | tổng giảm {fmt_down_total_pct(sm['down_pct'])}% | "
         f"chênh lệch ví thường {sm['net_pct']:+.4f}% supply",
     ]
     if item.get("suspect_count"):
@@ -2079,7 +2109,7 @@ def _fmt_row_lines(w, symbol, verb, dec=None):
     nd = _row_amount_decimals(w, dec)   # r15
     return [
         f"  - Ví: {w['wallet']}{tag_new}{tag_out}{notes}",
-        f"    {verb}: {w['diff']:+,.{nd}f} {symbol} ({w['pct_supply_diff']:+.4f}% supply) "
+        f"    {verb}: {w['diff']:+,.{nd}f} {symbol} ({fmt_signed_pct_change(w['pct_supply_diff'])}% supply) "
         f"| Trước: {w['prev']:,.{nd}f} -> Nay: {w['current']:,.{nd}f} "
         f"({w['pct_supply_current']:.4f}% supply)",
         *_rank_line(w),
@@ -2235,7 +2265,7 @@ def render_export(results, stamp):
                 lines.append(f"  - Ví: {w['wallet']} - {kind}{notes}")
                 if w["status"] in ("khong_ro_tang", "khong_ro_giam"):
                     lines.append(
-                        f"    Đổi: {w['diff']:+,.2f} {symbol} ({w['pct_supply_diff']:+.4f}% supply) "
+                        f"    Đổi: {w['diff']:+,.2f} {symbol} ({fmt_signed_pct_change(w['pct_supply_diff'])}% supply) "
                         f"| Trước: {w['prev']:,.2f} -> Nay: {w['current']:,.2f} "
                         f"({w['pct_supply_current']:.4f}% supply)"
                     )
@@ -2510,7 +2540,7 @@ def build_console_summary(results, top=3):
                             (labels[1], r.get("top_distributing", [])[:top])):
             for w in rows:
                 lines.append(f"   {title}: {w['wallet'][:6]}...{w['wallet'][-4:]} "
-                             f"{w['pct_supply_diff']:+.4f}% supply")
+                             f"{fmt_signed_pct_change(w['pct_supply_diff'])}% supply")
         if r.get("suspect_count"):
             lines.append(f"   ({r['suspect_count']} ví nghi pool/CEX được tách riêng trong file)")
         lines += ["   " + x for x in hg_console(r.get("groups"))]
@@ -2537,7 +2567,7 @@ def build_telegram_text(results):
             for w in rows:
                 note = f" [{'; '.join(w['notes'])}]" if w["notes"] else ""
                 new = " (mới)" if w["status"] == "moi" else ""
-                lines.append(f"{title}: {w['wallet']}{new} {w['pct_supply_diff']:+.4f}% supply{note}")
+                lines.append(f"{title}: {w['wallet']}{new} {fmt_signed_pct_change(w['pct_supply_diff'])}% supply{note}")
         if r["unknown_count"]:
             lines.append(f"({r['unknown_count']} ví không rõ vì dữ liệu chưa đủ)")
         if (r.get("groups") or {}).get("verdict"):

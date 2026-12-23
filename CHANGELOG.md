@@ -2,6 +2,17 @@
 
 ## 1.4.3
 
+### Vòng 16
+- Phần trăm thay đổi của từng ví (báo cáo: dòng Tăng/Giảm/Đổi, ví gom dần; console và Telegram: danh sách ví tăng/giảm số dư):
+  thay đổi khác 0 nhưng làm tròn 4 chữ số thành 0.0000 thì hiện thêm chữ số thập phân tới khi thấy giá trị khác 0
+  (tối đa 10 chữ số); vẫn quá nhỏ thì ghi "+<0.000001%" / "-<0.000001%". Giá trị 0 thật giữ "+0.0000%".
+  Ví dụ baton: "5fz6ZM...LV8w +0.00001% supply", "F5NrBg...wrPe -<0.000001% supply".
+- Báo cáo, dòng tổng kết: "tổng giảm" bằng 0 thật ghi "0.0000%" không dấu (trước là "+0.0000%"); khác 0 nhưng làm tròn
+  thành 0.0000 thì hiện thêm chữ số như trên.
+- "số dư đổi X% qua N lần quét" (dòng bundle trên console và các dòng nhóm trong báo cáo khi hai lần quét sát nhau):
+  X khác 0 nhưng làm tròn 2 chữ số thành 0.00 thì hiện thêm chữ số; bằng 0 thật giữ nguyên.
+- Chỉ đổi cách hiển thị số; mức Đỏ/Vàng/Xanh, gom/xả, tiềm năng, ngưỡng và chữ không đổi.
+
 ### Vòng 15
 - Danh sách ví thay đổi giữa hai lần quét gần nhất: khi cặp đó cách < CHAIN_MIN_GAP_HOURS (2 giờ), dù có short_pair hay không,
   console, Telegram, tiêu đề và động từ mục TOP VÍ trong báo cáo dùng nhãn "Số dư tăng/giảm (X phút, chưa đủ 2 giờ để gọi là gom/xả)"
