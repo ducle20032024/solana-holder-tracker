@@ -619,7 +619,8 @@ def track_record(group, balances, wallet_stats, local, dev_wallets, cfg):
     five_x = sum(1 for w in known if (wallet_stats[w].get("pnl_gt_5x_num") or 0) > 0)
     profit = sum((wallet_stats[w].get("realized_profit_30d") or 0) for w in known)
     if known:
-        notes.append(f"GMGN 30 ngày: {good}/{len(known)} ví lời, lời/lỗ đã chốt cộng lại {_usd(profit)}"
+        pw = per_wallet_history(members, balances, wallet_stats, cfg)
+        notes.append((pw["text"] or f"GMGN 30 ngày: {good}/{len(known)} ví lời, lời/lỗ đã chốt cộng lại {_usd(profit)}")
                      + (f", {five_x} ví từng có coin x5" if five_x else "")
                      + (f", {flips} ví mua bán rất nhanh" if flips else ""))
     if seen:
@@ -780,7 +781,7 @@ def layers_text(g):
     tc = g.get("trend_ctx") or {}
     b = tc.get("top50")
     if b and len(b.get("series_pct") or []) >= 2 and b["series_pct"][-1] > b["series_pct"][0]:
-        parts.append(f"hạng 1–50 tăng {b['series_pct'][0]:.2f}% -> {b['series_pct'][-1]:.2f}% "
+        parts.append(f"các ví đang ở hạng 1–50 tăng {b['series_pct'][0]:.2f}% -> {b['series_pct'][-1]:.2f}% "
                      f"qua {len(b['series_pct'])} lần quét")
     if tc.get("accumulator_count"):
         parts.append(f"{tc['accumulator_count']} ví gom dần")
@@ -815,6 +816,8 @@ def _chain_snaps(entries, cfg):
 
 
 GMGN_SAVED_FILE = "gmgn_holders_latest.json"
+GMGN_SAVED_WARN_AGE = 24 * 3600        # dùng lại danh sách đã lưu cũ hơn 24 giờ -> cảnh báo
+GMGN_SAVED_MAX_AGE = 7 * 86400         # cũ hơn 7 ngày -> không dùng
 GMGN_SAVED_BASE_KEYS = ("funder", "funder_name", "maker_tags", "tags", "start", "pool", "src")
 
 
@@ -830,11 +833,29 @@ def save_gmgn_holders(token_dir, gm, scan_name):
         pass
 
 
+def _stamp_local(ts):
+    try:
+        return datetime.fromtimestamp(float(ts)).astimezone().strftime("%d/%m/%Y %H:%M")
+    except (TypeError, ValueError, OSError):
+        return "?"
+
+
+def _saved_age_text(fa):
+    at = fa.get("gmgn_saved_at")
+    if not isinstance(at, (int, float)):
+        return " Ngày lưu: không rõ."
+    age = time.time() - at
+    t = f" Ngày lưu: {_stamp_local(at)} ({_dur(age)} trước)."
+    if age > GMGN_SAVED_WARN_AGE:
+        t += " ⚠️ Danh sách đã lưu cũ hơn 24 giờ: nhãn GMGN có thể không còn đúng với hiện tại."
+    return t
+
+
 def load_gmgn_holders(token_dir):
     d = load_json(Path(token_dir) / GMGN_SAVED_FILE, {})
     if not isinstance(d, dict) or not isinstance(d.get("holders"), dict) or not d["holders"]:
-        return None, None
-    return d["holders"], d.get("scan")
+        return None, None, None
+    return d["holders"], d.get("scan"), d.get("saved_at")
 
 
 def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, counter=None, getter=None,
@@ -858,14 +879,20 @@ def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, co
     info = load_json(tcache_path, {})
     gm = fetch_gmgn_holders(mint, getter) if getter else None
     gm_saved_from = None
+    gm_saved_at = None
+    gm_saved_too_old = None
     gm_live = gm is not None
     if gm:
         save_gmgn_holders(token_dir, gm, entries[-1][0])
     else:
         # v1.4.3: GMGN không trả danh sách lần này -> dùng danh sách đã lưu lần trước (nếu có), có ghi rõ.
-        saved, saved_scan = load_gmgn_holders(token_dir)
-        if saved:
+        saved, saved_scan, saved_at = load_gmgn_holders(token_dir)
+        age = (time.time() - float(saved_at)) if isinstance(saved_at, (int, float)) else None
+        if saved and (age is None or age <= GMGN_SAVED_MAX_AGE):
             gm, gm_saved_from = saved, saved_scan
+            gm_saved_at = saved_at
+        elif saved:
+            gm_saved_too_old = saved_at
     if gm:
         for w, i in gm.items():
             old = info.get(w) or {}
@@ -974,6 +1001,8 @@ def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, co
     stats = fa.pop("stats")
     fa["lookup_order"] = lookup_order_log
     fa["gmgn_saved_from"] = flow_saved_from
+    fa["gmgn_saved_at"] = gm_saved_at
+    fa["gmgn_saved_too_old"] = gm_saved_too_old
     for e in fa["entities"]:
         ms = sorted(e["members"], key=lambda w: (-bal_now.get(w, 0), w))[:cfg.track_wallets_per_group]
         if any(classify_wallet(stats.get(w), cfg) for w in ms):
@@ -1035,11 +1064,13 @@ FLOW_SOLD_MIN = 0.10        # sell_amount_percentage >= 0.10 (tức 10%, GMGN tr
 FLOW_OUT_MIN = 0.30         # chuyển đi >= 30% lượng đã mua -> "đã mua rồi chuyển bớt đi"
 FLOW_TEXT = {
     "nhan_chuyen": "nhận chuyển vào, không tự mua",
+    "chu_yeu_chuyen_vao": "chủ yếu nhận chuyển vào",
     "ban_bot": "đã bán bớt",
     "chuyen_di": "đã mua rồi chuyển bớt đi",
     "mua_them": "mua thêm",
     "chua_ban": "đã mua và chưa bán",
     "chua_ro": "chưa rõ",
+    "chua_du_nhom": "GMGN chỉ có một phần ví của nhóm: chưa đủ để gắn nhãn nhóm",
 }
 FLOW_ACCUM = ("mua_them", "chua_ban")
 
@@ -1082,6 +1113,9 @@ def flow_label(f):
     code = "chua_ro"
     if buy is not None and buy == 0 and tin is not None and tin > 0:
         code = "nhan_chuyen"
+    elif buy is not None and buy > 0 and tin is not None and tin > 0 and tin >= buy:
+        # v1.4.3 r4: tự mua ít hơn hoặc bằng lượng nhận chuyển vào -> không coi là tự mua / gom
+        code = "chu_yeu_chuyen_vao"
     elif buy is not None and buy > 0 and sold is not None:
         if sold >= FLOW_SOLD_MIN:
             code = "ban_bot"
@@ -1151,6 +1185,11 @@ def flow_detail(lab):
     code = lab["code"]
     if code == "nhan_chuyen":
         parts.append(f"mua 0, nhận chuyển vào {_fmt_amt(lab.get('tin'))}")
+    elif code == "chu_yeu_chuyen_vao":
+        nb = f" ({lab['n_buy']:.0f} lần)" if lab.get("n_buy") is not None else ""
+        parts.append(f"tự mua {_fmt_amt(lab.get('buy'))}{nb}, nhận chuyển vào {_fmt_amt(lab.get('tin'))}")
+        if lab.get("sold_pct") is not None:
+            parts.append(f"đã bán {lab['sold_pct']:.1f}%")
     else:
         if lab.get("buy") is not None:
             nb = f" ({lab['n_buy']:.0f} lần)" if lab.get("n_buy") is not None else ""
@@ -1179,7 +1218,7 @@ def flow_text(lab, outside_n=None):
 
 def _agree(scan_status, code):
     """So nhãn GMGN với kết quả so sánh số dư: True khớp, False lệch, None không so được."""
-    if scan_status is None or code in (None, "chua_ro"):
+    if scan_status is None or code in (None, "chua_ro", "chua_du_nhom"):
         return None
     if scan_status == "gom":
         return code in FLOW_ACCUM
@@ -1229,15 +1268,18 @@ def coin_behavior(members, history, cur, flow):
             "sold_from_peak_pct": sold_peak, "scans": len(comp)}
 
 
-def behavior_notes(b):
+def behavior_notes(b, gmgn_sold_pct=None):
     notes = []
     if not b:
         return notes
+    gmgn_sold = gmgn_sold_pct is not None and gmgn_sold_pct >= FLOW_SOLD_MIN * 100
     if b.get("held_s") is not None:
         if b["held_atleast"] and b["held_s"] < 3600:
             notes.append("mới thấy giữ từ lần quét này")
+        elif b["held_atleast"]:
+            notes.append(f"giữ ít nhất {_dur(b['held_s'])} (từ lần quét đã lưu đầu tiên)")
         else:
-            notes.append(("giữ coin này ít nhất " if b.get("held_atleast") else "giữ coin này ") + _dur(b["held_s"]))
+            notes.append(f"giữ {_dur(b['held_s'])} (theo GMGN)")
     sp = b.get("sold_from_peak_pct")
     if sp is not None and b.get("scans", 0) >= 2:
         notes.append(f"đã giảm {sp:.1f}% so với đỉnh trong {b['scans']} lần quét đã lưu")
@@ -1246,8 +1288,51 @@ def behavior_notes(b):
         notes.append(f"hành vi: đã bán bớt {sp:.1f}% từ đỉnh")
     elif (sp is not None and sp < SOLD_FROM_PEAK_MIN and b.get("held_s") is not None
           and b["held_s"] >= HOLD_LONG_SECONDS):
-        notes.append("hành vi: giữ lâu, chưa bán" if sp < 0.5 else f"hành vi: giữ lâu, chỉ giảm {sp:.1f}% từ đỉnh")
+        if gmgn_sold:
+            # GMGN ghi đã bán >= 10% trên coin này: không được nói "chưa bán"
+            notes.append(f"hành vi: giữ lâu, nhưng GMGN ghi đã bán {gmgn_sold_pct:.1f}% trên coin này")
+        else:
+            notes.append("hành vi: giữ lâu, chưa bán" if sp < 0.5
+                         else f"hành vi: giữ lâu, chỉ giảm {sp:.1f}% từ đỉnh")
     return notes
+
+
+def _usd_signed(x):
+    return ("+" if x > 0 else "-" if x < 0 else "") + "$" + f"{abs(x):,.0f}"
+
+
+def per_wallet_history(members, bal, stats, cfg):
+    """Lời/lỗ đã chốt 30 ngày của từng ví (chỉ để hiển thị ở phần tiềm năng, KHÔNG dùng cho kết luận).
+    Khi GMGN không có tỷ lệ thắng thì xét lời/lỗ theo lời/lỗ đã chốt và nói rõ căn cứ đó."""
+    picked = sorted(members, key=lambda w: (-bal.get(w, 0), w))[:cfg.track_wallets_per_group]
+    items, missing_wr, judged = [], False, []
+    for w in picked:
+        st = stats.get(w)
+        if not st:
+            continue
+        prof, wr = st.get("realized_profit_30d"), st.get("winrate")
+        if prof is None and wr is None:
+            continue
+        txt = f"{short(w)} {_usd_signed(prof)}" if prof is not None else f"{short(w)} lời/lỗ đã chốt chưa rõ"
+        if wr is None:
+            missing_wr = True
+            if prof is not None:
+                judged.append(prof)
+                txt += " (lời)" if prof > 0 else " (lỗ)" if prof < 0 else ""
+        elif prof is not None:
+            judged.append(prof if classify_wallet(st, cfg) == "loi" else (prof if prof < 0 else 0))
+        items.append(txt)
+    if not items:
+        return {"text": "", "basis": None, "missing_wr": False, "profits": []}
+    text = "GMGN 30 ngày, lời/lỗ đã chốt từng ví: " + ", ".join(items)
+    if missing_wr:
+        text += "; GMGN không có tỷ lệ thắng"
+        if judged:
+            text += ", nên xét lời/lỗ theo lời/lỗ đã chốt"
+    profits = [st.get("realized_profit_30d") for w in picked if (st := stats.get(w))
+               and st.get("realized_profit_30d") is not None]
+    return {"text": text, "basis": "realized" if missing_wr else "winrate", "missing_wr": missing_wr,
+            "profits": profits}
 
 
 def _potential(ent, stats, local, dev_wallets, cfg, now_ts):
@@ -1256,11 +1341,24 @@ def _potential(ent, stats, local, dev_wallets, cfg, now_ts):
     bal = ent.get("_bal") or {}
     tr = track_record({"members": members}, bal, stats, local, dev_wallets, cfg)
     notes = [n for n in tr["notes"] if n != "chưa đủ dữ liệu"]
+    pw = per_wallet_history(members, bal, stats, cfg)
+    ent["per_wallet"] = pw
+    notes = [n for n in notes if not n.startswith("GMGN 30 ngày")]
+    if pw["text"]:
+        notes.insert(0, pw["text"])
     lab = ent.get("flow") or {}
     if lab.get("sold_pct") is not None:
         notes.append(f"GMGN: đã bán {lab['sold_pct']:.1f}% trên coin này")
-    notes += behavior_notes(ent.get("behavior"))
+    notes += behavior_notes(ent.get("behavior"), lab.get("sold_pct"))
     status = tr["status"]
+    # r4: chỉ ở phần tiềm năng (không đổi gr["track"] hay kết luận): khi GMGN không có tỷ lệ thắng,
+    # xét lời/lỗ theo lời/lỗ đã chốt của từng ví.
+    if status == "trung_tinh" and pw.get("missing_wr") and pw.get("profits"):
+        pr = pw["profits"]
+        if all(x > 0 for x in pr):
+            status = "tiem_nang"
+        elif all(x <= 0 for x in pr) and sum(pr) < 0:
+            status = "lo"
     if status == "chua_du":
         notes.insert(0, "lịch sử lời/lỗ: chưa đủ dữ liệu")
         if ent.get("no_history_reason"):
@@ -1283,6 +1381,12 @@ def analyze_flow(g, cfg, cur, flow, n_rows, indep, snaps, stats_lookup, local, d
         lab = flow_label(tot) if tot else None
         if lab is not None:
             lab["start"] = tot.get("start")
+        partial = bool(tot) and cov < len(gr["members"])
+        if partial:
+            # v1.4.3 r4: GMGN không có đủ ví của nhóm -> không gắn nhãn nhóm từ một phần ví
+            lab = dict(lab or {}, code="chua_du_nhom", text=f"GMGN chỉ có {cov}/{len(gr['members'])} ví: "
+                       "chưa đủ để gắn nhãn nhóm", partial_code=(lab or {}).get("code"),
+                       start=(tot or {}).get("start"), sold_pct=None)
         gr["flow"], gr["flow_cov"] = lab, cov
         ents.append({"kind": "group", "idx": i, "members": gr["members"], "pct": gr["pct"],
                      "move": gr["move"], "flow": lab, "cov": cov, "size": len(gr["members"]),
@@ -1328,7 +1432,7 @@ def _flow_line(e, fa):
     n = fa["n_rows"]
     lab = e["flow"]
     cov = ""
-    if e["kind"] == "group" and e["cov"] and e["cov"] < e["size"]:
+    if e["kind"] == "group" and e["cov"] and e["cov"] < e["size"] and (lab or {}).get("code") != "chua_du_nhom":
         cov = f" [GMGN có {e['cov']}/{e['size']} ví của nhóm]"
     elif e["kind"] == "group" and not e["cov"]:
         cov = ""
@@ -1336,12 +1440,14 @@ def _flow_line(e, fa):
     det = flow_detail(lab)
     if fa["has_pair"]:
         s = f"  - {e['name']}, cầm {ht.fmt_pct(e['pct'])}: {_move_str(e['move'])} (theo so sánh số dư)"
-        s += f" | GMGN: {gtxt}" + (f" ({det})" if det and lab and lab['code'] != 'chuyen_di' else "") + cov
+        pre = "" if (lab or {}).get("code") == "chua_du_nhom" else "GMGN: "
+        s += f" | {pre}{gtxt}" + (f" ({det})" if det and lab and lab['code'] not in ('chuyen_di', 'chua_du_nhom') else "") + cov
         if e["agree"] is False:
             s += " -> hai nguồn lệch nhau; lấy theo so sánh số dư"
     else:
-        s = f"  - {e['name']}, cầm {ht.fmt_pct(e['pct'])}: GMGN: {gtxt}"
-        s += (f" ({det})" if det and lab and lab['code'] != 'chuyen_di' else "") + cov
+        pre = "" if (lab or {}).get("code") == "chua_du_nhom" else "GMGN: "
+        s = f"  - {e['name']}, cầm {ht.fmt_pct(e['pct'])}: {pre}{gtxt}"
+        s += (f" ({det})" if det and lab and lab['code'] not in ('chuyen_di', 'chua_du_nhom') else "") + cov
     if lab and lab.get("code") == "chuyen_di" and fa["has_pair"] and e["move"]["status"] == "xa":
         s += " | số dư giảm giữa các lần quét: đang xả"
     return s
@@ -1359,7 +1465,11 @@ def flow_lines(g):
         lines.append("  - Chưa có cặp lần quét ĐỦ dữ liệu: dùng số liệu mua/bán/chuyển mà GMGN ghi cho từng ví.")
     if fa.get("gmgn_saved_from"):
         lines.append(f"  - GMGN không trả danh sách holder lần này: dùng danh sách GMGN đã lưu từ lần quét "
-                     f"{fa['gmgn_saved_from']} ({n} ví). Nhãn GMGN là theo danh sách đã lưu đó.")
+                     f"{fa['gmgn_saved_from']} ({n} ví). Nhãn GMGN là theo danh sách đã lưu đó."
+                     + _saved_age_text(fa))
+    elif not fa["gmgn_list_ok"] and fa.get("gmgn_saved_too_old"):
+        lines.append("  - GMGN không trả danh sách holder lần này; danh sách đã lưu ("
+                     f"{_stamp_local(fa['gmgn_saved_too_old'])}) cũ hơn 7 ngày nên không dùng: nhãn GMGN đều là chưa rõ.")
     elif not fa["gmgn_list_ok"]:
         lines.append("  - GMGN không trả danh sách holder lần này: nhãn GMGN đều là chưa rõ.")
     else:
@@ -1411,6 +1521,36 @@ def flow_lines(g):
     return lines
 
 
+def group_potential_sentence(e):
+    """Một câu cho mỗi nhóm đang gom: trạng thái lịch sử, lời/lỗ từng ví, thời gian giữ, tỷ lệ đã bán."""
+    p = e["potential"]
+    st = p["status"]
+    bits = [TRACK_TEXT[st]]
+    pw = (e.get("per_wallet") or {}).get("text")
+    if pw:
+        bits.append(pw.replace("GMGN 30 ngày, ", ""))
+    b = e.get("behavior") or {}
+    if b.get("held_s") is not None:
+        if b.get("held_atleast"):
+            bits.append("mới thấy giữ từ lần quét này" if b["held_s"] < 3600
+                        else f"giữ ít nhất {_dur(b['held_s'])} (từ lần quét đã lưu đầu tiên)")
+        else:
+            bits.append(f"giữ {_dur(b['held_s'])} (theo GMGN)")
+    lab = e.get("flow") or {}
+    if lab.get("sold_pct") is not None:
+        bits.append(f"GMGN ghi đã bán {lab['sold_pct']:.1f}% trên coin này")
+    elif b.get("sold_from_peak_pct") is not None and b.get("scans", 0) >= 2:
+        bits.append(f"giảm {b['sold_from_peak_pct']:.1f}% so với đỉnh trong các lần quét đã lưu")
+    head = f"    · {e['name']}, cầm {ht.fmt_pct(e['pct'])}: "
+    if st == "chua_du":
+        return head + "chưa đánh giá được tiềm năng (" + "; ".join(bits) + ")."
+    verdict = {"tiem_nang": "có tiềm năng theo lịch sử lời",
+               "lo": "không thấy tiềm năng: lịch sử đang lỗ",
+               "chuyen_xa": "không thấy tiềm năng: có dấu hiệu chuyên xả",
+               "trung_tinh": "chưa rõ tiềm năng: lịch sử lẫn lộn"}[st]
+    return head + verdict + " (" + "; ".join(bits[1:]) + ")." if len(bits) > 1 else head + verdict + "."
+
+
 def summary3_lines(g):
     """3 dòng cuối: ai đang cầm / gom hay xả / nhóm đang gom có tiềm năng không."""
     fa = g.get("flow_analysis")
@@ -1443,9 +1583,15 @@ def summary3_lines(g):
         ng = sum(1 for e in fa["accum"] if e["kind"] == "group")
         l3 = (f"  - Nhóm đang gom có tiềm năng không: {ng} nhóm và {len(fa['accum']) - ng} ví đứng riêng đang gom: "
               + ", ".join(f"{v} {k}" for k, v in pc.items()) + ".")
+        for e in [x for x in fa["accum"] if x["kind"] == "group"]:
+            l3 += "\n" + group_potential_sentence(e)
     else:
         l3 = "  - Nhóm đang gom có tiềm năng không: không thấy nhóm đang gom nên chưa đánh giá."
-    return ["  [TÓM TẮT]:", l1, l2, l3 + " " + MSG_REF, ""]
+    extra = "\n" in l3
+    rows = ["  [TÓM TẮT]:", l1, l2] + (l3 + ("" if extra else " " + MSG_REF)).split("\n")
+    if extra:   # câu cho từng nhóm: ghi chú tham khảo ở dòng cuối
+        rows[-1] += " " + MSG_REF
+    return rows + [""]
 
 # ============================================================
 # Xuất báo cáo

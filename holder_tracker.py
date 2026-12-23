@@ -1525,7 +1525,7 @@ def analyze_trend(entries, exclusions, cfg=None):
             top = out["bands"][0] if out["bands"] else None
             ups = []
             if top and len(top["series_pct"]) >= 2 and top["series_pct"][-1] > top["series_pct"][0]:
-                ups.append(f"{top['label']} tăng {top['series_pct'][0]:.2f}% -> {top['series_pct'][-1]:.2f}%")
+                ups.append(f"các ví đang ở {top['label']} tăng {top['series_pct'][0]:.2f}% -> {top['series_pct'][-1]:.2f}%")
             if accs:
                 ups.append(f"{len(accs)} ví gom dần")
             if signal:

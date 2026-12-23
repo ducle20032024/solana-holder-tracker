@@ -112,3 +112,13 @@ Who really holds the coin: real-holder view, same-owner groups, group track reco
 - Mục tiềm năng luôn liệt kê mọi nhóm đang gom trước; ví đứng riêng đang gom tối đa 10 dòng rồi tóm tắt phần còn lại.
 - Tiềm năng thêm hành vi trên chính coin này từ các lần quét đã lưu: thời gian giữ (từ start_holding_at, hoặc "ít nhất" từ lần quét đầu tiên còn giữ) và % giảm so với đỉnh; nhận xét chỉ khi rõ ("giữ lâu, chưa bán", "đã bán bớt X% từ đỉnh"). Thiếu lịch sử lời/lỗ vẫn ghi "chưa đủ dữ liệu".
 - Lưu danh sách holder GMGN đã dùng để gắn nhãn vào holder_data/<token>/gmgn_holders_latest.json (chỉ các trường cần); nếu lần quét sau GMGN không trả danh sách thì dùng danh sách đã lưu và ghi rõ. holder_data/ đã nằm trong .gitignore.
+
+### v1.4.3 vòng 4
+- Nhãn mới "chủ yếu nhận chuyển vào": lượng nhận chuyển vào >= lượng tự mua (và > 0); hiện cả hai lượng; không tính là gom theo nhãn GMGN. Áp dụng cả cho nhóm (tổng).
+- Nhóm mà GMGN không có đủ ví: "GMGN chỉ có k/n ví: chưa đủ để gắn nhãn nhóm"; không dùng nhãn một phần, không tính là lệch nguồn.
+- Lịch sử GMGN 30 ngày in lời/lỗ đã chốt từng ví; khi thiếu tỷ lệ thắng ghi "GMGN không có tỷ lệ thắng, nên xét lời/lỗ theo lời/lỗ đã chốt". Ở phần tiềm năng, khi thiếu tỷ lệ thắng thì xét theo lời/lỗ đã chốt. Không dùng cho kết luận.
+- Không ghi "chưa bán" khi GMGN ghi đã bán >= 10% trên coin này.
+- Thời gian giữ ghi nguồn: "giữ N ngày (theo GMGN)" hoặc "giữ ít nhất N ngày (từ lần quét đã lưu đầu tiên)".
+- "hạng 1–50 tăng" -> "các ví đang ở hạng 1–50 tăng".
+- Tóm tắt tiềm năng thêm một câu cho mỗi nhóm đang gom.
+- Danh sách GMGN đã lưu: ghi ngày lưu, cảnh báo nếu cũ hơn 24 giờ, không dùng nếu cũ hơn 7 ngày.

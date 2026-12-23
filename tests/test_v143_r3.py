@@ -98,7 +98,7 @@ def test_behavior_from_scans_when_wallet_history_missing(cfg):
     assert b["held_atleast"] and b["held_s"] == pytest.approx(24 * 10 * 3600)
     text = "\n".join(hg.group_lines(g))
     assert "lịch sử lời/lỗ: chưa đủ dữ liệu" in text
-    assert "giữ coin này ít nhất 10.0 ngày" in text
+    assert "giữ ít nhất 10.0 ngày (từ lần quét đã lưu đầu tiên)" in text  # r4: ghi nguồn
     assert "hành vi: giữ lâu, chưa bán" in text
 
 

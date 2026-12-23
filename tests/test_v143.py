@@ -109,7 +109,7 @@ def test_group_sums_members_and_reports_coverage(cfg):
     grp2 = [x for x in g2["groups"] if fw(1) in x["members"]][0]
     assert grp2["flow_cov"] == 1 and len(grp2["members"]) == 2
     text = "\n".join(hg.group_lines(g2))
-    assert "GMGN có 1/2 ví của nhóm" in text
+    assert "GMGN chỉ có 1/2 ví: chưa đủ để gắn nhãn nhóm" in text  # r4: không gắn nhãn nhóm từ một phần ví
 
 
 def test_group_transferred_out_line_shows_share(cfg):
@@ -217,7 +217,9 @@ def test_potential_clearly_losing_is_not_mixed(cfg):
     assert grp["move"]["status"] == "gom"
     assert grp["track"]["status"] == "lo"
     text = "\n".join(hg.group_lines(g))
-    assert "lịch sử lẫn lộn" not in text and "lịch sử lỗ" in text and "-$26,882" in text
+    assert "lịch sử lẫn lộn" not in text and "lịch sử lỗ" in text
+    # r4: in lời/lỗ từng ví thay cho tổng
+    assert "-$20,000" in text and "-$6,882" in text and "lời/lỗ đã chốt từng ví" in text
     pot = [e for e in g["flow_analysis"]["accum"] if e["kind"] == "group"][0]
     assert pot["potential"]["status"] == "lo"
 
