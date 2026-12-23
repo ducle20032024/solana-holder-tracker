@@ -785,6 +785,15 @@ def verdict(g, cfg, dist_warning=False, net_pct=None):
                       else "không thấy cờ đỏ, nhưng số dư ví thường đang giảm ròng"
                       + ("" if layers_text(g) else f" ({net_pct:+.2f}% supply)"))
         # v1.4.3: khi có số theo cửa sổ, layers_text ghi số cả cửa sổ và khoảng mới nhất kèm ngày ngay sau.
+    # r18: short_pair -> trạng thái biến động của dev / dev+bundle / nhóm chỉ tính từ hai lần quét sát nhau
+    # (< CHAIN_MIN_GAP_HOURS). Trong lý do Đỏ/Vàng, thay cụm "đang gom"/"đang xả"/"gần như đứng yên" bằng
+    # "chưa xét biến động số dư (...)" như các dòng nhóm trong báo cáo. Chỉ đổi chữ SAU khi đã xác định danh sách
+    # lý do; mức Đỏ/Vàng/Xanh và thứ tự lý do không đổi. Không short_pair thì giữ nguyên.
+    _fa_sp = g.get("flow_analysis") or {}
+    if _fa_sp.get("short_pair"):
+        _phrase = _short_pair_unassessed_phrase(_fa_sp)
+        red = [_short_pair_reason_text(x, _phrase) for x in red]
+        yellow = [_short_pair_reason_text(x, _phrase) for x in yellow]
     if red:
         level, reason = "do", red[0]
     elif yellow:
@@ -808,6 +817,31 @@ def verdict(g, cfg, dist_warning=False, net_pct=None):
     line = f"{LEVEL_TEXT[level]}: {reason}."
     return {"level": level, "reason": reason, "line": line, "line_ref": f"{line} {MSG_REF}",
             "red": red, "yellow": yellow}
+
+
+def _short_pair_unassessed_phrase(fa):
+    """r18: cụm thay cho trạng thái biến động khi short_pair (cùng cách nói với _move_str)."""
+    secs = fa.get("short_pair_seconds")
+    gap = fa.get("short_pair_gap_hours", 2.0)
+    when = f"hai lần quét chỉ cách {ht.format_gap(secs)}" if secs is not None else "hai lần quét quá sát nhau"
+    return f"chưa xét biến động số dư ({when}, chưa đủ {gap:g} giờ để kết luận gom hay xả)"
+
+
+_SHORT_MOVE_WORDS = tuple(v for k, v in MOVE_TEXT.items() if k is not None)
+
+
+def _short_pair_reason_text(reason, phrase):
+    """r18: đổi chữ một lý do Đỏ/Vàng khi short_pair. Chỉ thay cụm trạng thái biến động ở cuối lý do
+    (", đang gom" / ", đang xả" / ", gần như đứng yên", có thể kèm ghi chú nhãn GMGN). Lý do chỉ tồn tại vì trạng thái
+    biến động ("giá tăng nhưng nhóm lớn đang xả") giữ nguyên chữ để câu không sai. Các lý do khác giữ nguyên."""
+    for w in _SHORT_MOVE_WORDS:
+        i = reason.find(", " + w)
+        if i < 0:
+            continue
+        tail = reason[i + 2 + len(w):]
+        if tail == "" or tail.startswith(" (dựa trên nhãn GMGN)") or tail.startswith(" - dựa trên nhãn GMGN"):
+            return reason[:i] + ", " + phrase + tail
+    return reason
 
 
 def _short_stamp(stem):

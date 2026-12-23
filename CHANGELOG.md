@@ -2,6 +2,18 @@
 
 ## 1.4.3
 
+### Vòng 18
+- Cảnh báo "⚠️ Hai lần quét chỉ cách X: thay đổi số dư trong khoảng này chưa đủ để kết luận gom hay xả; gom/xả xem ở
+  mục GOM HAY XẢ." (báo cáo và console): khi KHÔNG phải short_pair (đã có chuỗi lần quét cách >= CHAIN_MIN_GAP_HOURS)
+  nhưng hai lần quét gần nhất cách < CHAIN_MIN_GAP_HOURS, thêm ở cuối
+  " (kết luận và mục GOM HAY XẢ bên dưới dựa trên chuỗi lần quét cách nhau ít nhất 2 giờ)". short_pair giữ câu cũ.
+- Kết luận Đỏ/Vàng khi short_pair: trong lý do, cụm trạng thái biến động của dev / dev+bundle / nhóm
+  (", đang gom" / ", đang xả" / ", gần như đứng yên") đổi thành
+  ", chưa xét biến động số dư (hai lần quét chỉ cách N phút, chưa đủ 2 giờ để kết luận gom hay xả)".
+  Lý do chỉ có vì trạng thái biến động ("giá tăng nhưng nhóm lớn đang xả") giữ chữ. Mức màu không đổi.
+  Không short_pair thì giữ nguyên.
+- Chỉ đổi chữ; mức Đỏ/Vàng/Xanh, gom/xả, tiềm năng, ngưỡng không đổi.
+
 ### Vòng 17
 - Kết luận Xanh khi hai lần quét sát nhau (short_pair: chưa có cặp cách >= CHAIN_MIN_GAP_HOURS): không còn ghi
   "ví độc lập đang gom" ("gom" đó chỉ tính từ khoảng ngắn); dùng câu của nhánh else như baton:

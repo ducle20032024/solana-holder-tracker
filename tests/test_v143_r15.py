@@ -102,12 +102,14 @@ def test_short_gap_warning_new_wording_report_and_console():
     item = {"gap_seconds": 573}
     new = ("⚠️ Hai lần quét chỉ cách 9 phút: thay đổi số dư trong khoảng này chưa đủ để kết luận gom hay xả; "
            "gom/xả xem ở mục GOM HAY XẢ.")
-    assert ht.gap_lines(item) == ["Khoảng cách giữa hai lần quét: 9 phút", new]
+    # r18: item không có groups -> không phải short_pair -> thêm ghi chú chuỗi >= 2 giờ
+    suf18 = " (kết luận và mục GOM HAY XẢ bên dưới dựa trên chuỗi lần quét cách nhau ít nhất 2 giờ)"
+    assert ht.gap_lines(item) == ["Khoảng cách giữa hai lần quét: 9 phút", new + suf18]
     assert "rất ngắn" not in new and "vài giờ" not in new
     # r17: cảnh báo khi cách < CHAIN_MIN_GAP_HOURS (2 giờ), nên 10 phút cũng có cảnh báo; >= 2 giờ thì không
     assert ht.gap_lines({"gap_seconds": 600}) == ["Khoảng cách giữa hai lần quét: 10 phút",
         "⚠️ Hai lần quét chỉ cách 10 phút: thay đổi số dư trong khoảng này chưa đủ để kết luận gom hay xả; "
-        "gom/xả xem ở mục GOM HAY XẢ."]
+        "gom/xả xem ở mục GOM HAY XẢ." + suf18]
     assert ht.gap_lines({"gap_seconds": 7200}) == ["Khoảng cách giữa hai lần quét: 2 giờ 0 phút"]
 
 

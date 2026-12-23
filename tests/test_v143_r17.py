@@ -13,6 +13,7 @@ import pytest
 
 M12 = 12 / 60
 WARN = "thay đổi số dư trong khoảng này chưa đủ để kết luận gom hay xả; gom/xả xem ở mục GOM HAY XẢ."
+SUF18 = " (kết luận và mục GOM HAY XẢ bên dưới dựa trên chuỗi lần quét cách nhau ít nhất 2 giờ)"
 ELSE = "không thấy nhóm cùng chủ cầm từ 8% tổng cung trở lên; top 10 ví thật cầm"
 
 
@@ -85,8 +86,9 @@ def test_short_pair_yellow_downgrade_unchanged(cfg):
 def test_warning_for_gap_between_10_minutes_and_2_hours():
     for gap in (720, 600, 7199):
         lines = ht.gap_lines({"gap_seconds": gap})
+        # r18: item không có groups -> không phải short_pair -> thêm ghi chú chuỗi >= 2 giờ
         assert lines == [f"Khoảng cách giữa hai lần quét: {ht.format_gap(gap)}",
-                         f"⚠️ Hai lần quét chỉ cách {ht.format_gap(gap)}: " + WARN]
+                         f"⚠️ Hai lần quét chỉ cách {ht.format_gap(gap)}: " + WARN + SUF18]
     assert "12 phút" in ht.gap_lines({"gap_seconds": 720})[1]
 
 

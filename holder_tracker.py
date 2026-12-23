@@ -2059,8 +2059,14 @@ def gap_lines(item):
     # cùng ngưỡng với nhãn "chưa đủ 2 giờ" của danh sách ví thay đổi.
     if gap < _gap_warning_hours(item) * 3600.0:
         # r15: không nói "gần như không có biến động thật" (báo cáo vẫn phân tích gom/xả theo GMGN)
-        out.append(f"⚠️ Hai lần quét chỉ cách {format_gap(gap)}: thay đổi số dư trong khoảng này chưa đủ để kết luận "
-                   "gom hay xả; gom/xả xem ở mục GOM HAY XẢ.")
+        warn = (f"⚠️ Hai lần quét chỉ cách {format_gap(gap)}: thay đổi số dư trong khoảng này chưa đủ để kết luận "
+                "gom hay xả; gom/xả xem ở mục GOM HAY XẢ.")
+        # r18: không phải short_pair (đã có chuỗi lần quét cách >= CHAIN_MIN_GAP_HOURS) -> nói rõ kết luận và mục
+        # GOM HAY XẢ dựa trên chuỗi đó, để không chỏi với câu "Nhóm/ví lớn đang gom ... qua N lần quét" bên dưới.
+        if not short_pair_of(item):
+            hours = _gap_warning_hours(item)
+            warn += (f" (kết luận và mục GOM HAY XẢ bên dưới dựa trên chuỗi lần quét cách nhau ít nhất {hours:g} giờ)")
+        out.append(warn)
     return out
 
 
