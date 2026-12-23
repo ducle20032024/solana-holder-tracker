@@ -811,12 +811,39 @@ def verdict(g, cfg, dist_warning=False, net_pct=None):
                       f"top 10 ví thật cầm {t10:.1f}%, dev {dev:.1f}%, bundle {bun:.1f}%")
     if level != "xanh":
         reason = reason[0].upper() + reason[1:]
+    # r19: lý do "Không thấy cờ đỏ, nhưng số dư ví thường giảm ròng theo cả cửa sổ" trong khi khoảng mới nhất tăng
+    # -> mở đầu nói cả hai vế kèm ngày giờ. Chỉ đổi chữ; mức Đỏ/Vàng/Xanh không đổi.
+    _two = _window_down_latest_up_text(g)
+    if _two and "số dư ví thường giảm ròng theo cả cửa sổ" in reason:
+        reason = reason.replace("số dư ví thường giảm ròng theo cả cửa sổ", _two, 1)
     layers = layers_text(g)
     if layers:
         reason = f"{reason}. {layers}"
     line = f"{LEVEL_TEXT[level]}: {reason}."
     return {"level": level, "reason": reason, "line": line, "line_ref": f"{line} {MSG_REF}",
             "red": red, "yellow": yellow}
+
+
+def _end_stamp(start, end):
+    """r19: mốc cuối; bỏ ngày nếu cùng ngày với mốc đầu ('23/12 08:02' -> '14:28')."""
+    a, b = _short_stamp(start), _short_stamp(end)
+    return b.split(" ", 1)[1] if a[:5] == b[:5] and " " in b else b
+
+
+def _window_down_latest_up_text(g):
+    """r19: 'cả cửa sổ A -> B giảm ròng X%, nhưng khoảng mới nhất C -> D tăng Y%' khi số dư ví thường cả cửa sổ
+    giảm ròng (< 0) nhưng khoảng mới nhất tăng (> 0). Ngược lại trả về ''."""
+    if not g or (g.get("flow_analysis") or {}).get("short_pair"):
+        return ""
+    tc = g.get("trend_ctx") or {}
+    w, last = tc.get("window") or {}, tc.get("last") or {}
+    if w.get("net_pct") is None or last.get("net_pct") is None or last.get("from") == w.get("from"):
+        return ""
+    if not (w["net_pct"] < 0 < last["net_pct"]):
+        return ""
+    return (f"cả cửa sổ {_short_stamp(w['from'])} -> {_short_stamp(w['to'])} giảm ròng {w['net_pct']:+.2f}%, "
+            f"nhưng khoảng mới nhất {_short_stamp(last['from'])} -> {_end_stamp(last['from'], last['to'])} "
+            f"tăng {last['net_pct']:+.2f}%")
 
 
 def _short_pair_unassessed_phrase(fa):
@@ -1765,6 +1792,50 @@ def group_potential_sentence(e):
     return head + verdict + " (" + "; ".join(bits[1:]) + ")." if len(bits) > 1 else head + verdict + "."
 
 
+def _join_vi(items):
+    items = list(items)
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " và " + items[-1]
+
+
+def _gmgn_label_note(e):
+    lab = e.get("flow") or {}
+    code = lab.get("code")
+    t = FLOW_TEXT.get(code, "chưa rõ")
+    if code == "ban_bot" and lab.get("sold_pct") is not None:
+        t += f" {lab['sold_pct']:.1f}%"
+    return t
+
+
+def _gmgn_disagree_trend(trend, fa):
+    """r19: khi gom/xả lấy theo so sánh số dư, ghi ngay cạnh 'N nhóm cùng chủ đang gom' các nhóm GMGN nói khác
+    (kèm nhãn GMGN), và cạnh 'M ví đứng riêng trong top đang gom' số ví đứng riêng GMGN nói khác (không liệt kê).
+    Lệch = agree is False (cùng quy tắc với 'hai nguồn lệch nhau' ở mục GOM HAY XẢ). Chỉ đổi chữ."""
+    if not fa.get("has_pair"):
+        return trend
+    acc = fa.get("accum", [])
+    gs = [e for e in acc if e["kind"] == "group"]
+    key_g = f"{len(gs)} nhóm cùng chủ đang gom"
+    bad_g = [e for e in gs if e.get("agree") is False]
+    if gs and bad_g and key_g in trend:
+        notes = [_gmgn_label_note(e) for e in bad_g]
+        if len(notes) > 1 and all(x.startswith("đã bán bớt ") for x in notes):
+            # cả ba nhóm đều "đã bán bớt": ghi một lần rồi liệt kê % ("đã bán bớt 72.9%, 32.0% và 41.9%")
+            note = "đã bán bớt " + _join_vi(x[len("đã bán bớt "):] for x in notes)
+        else:
+            note = _join_vi(notes)
+        if len(bad_g) < len(gs):
+            txt = f" ({len(bad_g)}/{len(gs)} nhóm GMGN ghi khác: {note})"
+        else:
+            txt = f" (GMGN ghi khác: {note})"
+        trend = trend.replace(key_g, key_g + txt, 1)
+    solo = [e for e in acc if e["kind"] == "wallet"]
+    key_s = f"{len(solo)} ví đứng riêng trong top đang gom"
+    bad_s = [e for e in solo if e.get("agree") is False]
+    if solo and bad_s and key_s in trend:
+        trend = trend.replace(key_s, key_s + f" ({len(bad_s)} ví GMGN ghi khác)", 1)
+    return trend
+
+
 def overall_trend_sentence(g):
     """Một câu xu hướng chung cho dòng tóm tắt gom/xả, chỉ dùng lại các dữ kiện của câu kết luận hai lớp
     (layers_text): nhóm/ví lớn đang gom và số dư ví thường cả cửa sổ / khoảng mới nhất. Không thêm nhận định mới."""
@@ -1825,14 +1896,15 @@ def summary3_lines(g):
     l2 = f"  - Gom hay xả ({basis}): " + ("; ".join(parts) or "chưa rõ") + "."
     trend = overall_trend_sentence(g) if fa["has_pair"] else ""
     if trend:
-        l2 += " " + trend
+        l2 += " " + _gmgn_disagree_trend(trend, fa)
     if fa["accum"]:
         pc = {}
         for e in fa["accum"]:
             t = e["potential"].get("label") or TRACK_TEXT[e["potential"]["status"]]
             pc[t] = pc.get(t, 0) + 1
         ng = sum(1 for e in fa["accum"] if e["kind"] == "group")
-        l3 = (f"  - Nhóm đang gom có tiềm năng không: {ng} nhóm và {len(fa['accum']) - ng} ví đứng riêng đang gom: "
+        _gm = " theo nhãn GMGN" if not fa["has_pair"] else ""   # r19: gom/xả theo nhãn GMGN (lần quét đầu / sát nhau)
+        l3 = (f"  - Nhóm đang gom có tiềm năng không: {ng} nhóm và {len(fa['accum']) - ng} ví đứng riêng đang gom{_gm}: "
               + ", ".join(f"{v} {k}" for k, v in pc.items()) + ".")
         for e in [x for x in fa["accum"] if x["kind"] == "group"]:
             l3 += "\n" + group_potential_sentence(e)

@@ -2,6 +2,19 @@
 
 ## 1.4.3
 
+### Vòng 19
+- Kết luận mở đầu bằng "Không thấy cờ đỏ, nhưng số dư ví thường giảm ròng theo cả cửa sổ" trong khi khoảng mới nhất
+  tăng: mở đầu nói cả hai vế kèm ngày giờ, ví dụ "Không thấy cờ đỏ, nhưng cả cửa sổ 15/12 20:45 -> 23/12 14:28 giảm ròng
+  -3.64%, nhưng khoảng mới nhất 23/12 08:02 -> 14:28 tăng +0.54%." (console Kết luận, export KẾT LUẬN NHANH và KẾT LUẬN).
+  Khoảng mới nhất không tăng, hoặc lý do Vàng khác (ví dụ PENGUIN "Top 10 ví thật cầm ...") thì giữ nguyên.
+- Dòng tóm tắt "Gom hay xả (so sánh số dư giữa các lần quét)", chỉ khi căn cứ là so sánh số dư: cạnh
+  "N nhóm cùng chủ đang gom" ghi các nhóm GMGN nói khác kèm nhãn (Warren: "(GMGN ghi khác: đã bán bớt 72.9%, 32.0% và
+  41.9%)"); cạnh "M ví đứng riêng trong top đang gom" ghi số ví đứng riêng GMGN nói khác (Warren 12, PENGUIN 9).
+  Lệch = cùng quy tắc "hai nguồn lệch nhau" ở mục GOM HAY XẢ.
+- Dòng tóm tắt "Nhóm đang gom có tiềm năng không": thêm "theo nhãn GMGN" sau "đang gom" khi gom/xả lấy theo nhãn GMGN
+  (lần quét đầu hoặc lần quét trước cách dưới 2 giờ). Khi so sánh số dư thì không thêm.
+- Chỉ đổi chữ; mức Đỏ/Vàng/Xanh, gom/xả, tiềm năng, ngưỡng không đổi.
+
 ### Vòng 18
 - Cảnh báo "⚠️ Hai lần quét chỉ cách X: thay đổi số dư trong khoảng này chưa đủ để kết luận gom hay xả; gom/xả xem ở
   mục GOM HAY XẢ." (báo cáo và console): khi KHÔNG phải short_pair (đã có chuỗi lần quét cách >= CHAIN_MIN_GAP_HOURS)
