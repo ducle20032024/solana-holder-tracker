@@ -1532,8 +1532,11 @@ def flow_lines(g):
     lines.append("")
     lines.append("  [TIỀM NĂNG NHÓM ĐANG GOM - chỉ để tham khảo]:")
     if not fa["accum"]:
-        src = "so sánh số dư" if fa["has_pair"] else "nhãn GMGN"
-        lines.append(f"  - Không thấy nhóm hay ví độc lập nào đang gom (theo {src}).")
+        if _flow_labels_missing(fa):
+            lines.append("  - " + MSG_NO_GMGN_LIST_ACCUM)
+        else:
+            src = "so sánh số dư" if fa["has_pair"] else "nhãn GMGN"
+            lines.append(f"  - Không thấy nhóm hay ví độc lập nào đang gom (theo {src}).")
     def pline(e):
         p = e["potential"]
         lab = p.get("label") or TRACK_TEXT[p["status"]]
@@ -1554,6 +1557,16 @@ def flow_lines(g):
                      + ", ".join(f"{v} {k}" for k, v in pc.items()) + ")")
     lines.append("")
     return lines
+
+
+# v1.4.3 r8: chưa có cặp lần quét để so VÀ không có danh sách GMGN (lần này hay đã lưu) -> nhãn đều "chưa rõ",
+# nên không được viết như thể đã xét và không thấy ai đang gom.
+MSG_NO_GMGN_LIST_ACCUM = ("Chưa xác định được nhóm hay ví nào đang gom: GMGN không trả danh sách holder "
+                         "nên nhãn gom/xả đều là chưa rõ.")
+
+
+def _flow_labels_missing(fa):
+    return not fa.get("has_pair") and not fa.get("gmgn_list_ok")
 
 
 def group_potential_sentence(e):
@@ -1667,7 +1680,10 @@ def summary3_lines(g):
         for e in [x for x in fa["accum"] if x["kind"] == "group"]:
             l3 += "\n" + group_potential_sentence(e)
     else:
-        l3 = "  - Nhóm đang gom có tiềm năng không: không thấy nhóm đang gom nên chưa đánh giá."
+        if _flow_labels_missing(fa):
+            l3 = "  - Nhóm đang gom có tiềm năng không: chưa xác định được ai đang gom (không có nhãn GMGN) nên chưa đánh giá."
+        else:
+            l3 = "  - Nhóm đang gom có tiềm năng không: không thấy nhóm đang gom nên chưa đánh giá."
     extra = "\n" in l3
     rows = ["  [TÓM TẮT]:", l1, l2] + (l3 + ("" if extra else " " + MSG_REF)).split("\n")
     if extra:   # câu cho từng nhóm: ghi chú tham khảo ở dòng cuối

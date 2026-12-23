@@ -2,6 +2,20 @@
 
 ## 1.4.3
 
+### Vòng 8
+
+- **Lần quét đầu in và lưu đủ báo cáo.** Trước đây lần quét đầu chỉ in dòng kết luận ngắn và khối an toàn hợp đồng,
+  rồi trả về không có gì, nên các mục [GOM HAY XẢ], [TIỀM NĂNG NHÓM ĐANG GOM] và [TÓM TẮT] không hiện và không được lưu,
+  dù README ghi có nhãn ngay từ lần quét đầu. Nay lần quét đầu in thêm khối nhóm ví đầy đủ ([AI THẬT SỰ ĐANG CẦM COIN],
+  [GOM HAY XẢ], [TIỀM NĂNG NHÓM ĐANG GOM], [TÓM TẮT]) trước khối an toàn hợp đồng, cùng thứ tự như báo cáo đầy đủ,
+  và lưu vào `wallet_exports/FIRST_SCAN_<thời gian>.txt` bằng đường xuất riêng (không dùng báo cáo đối soát).
+  Vẫn giữ dòng "Đây là mốc đầu tiên...". Kết luận Đỏ/Vàng/Xanh không đổi.
+- **Thiếu danh sách GMGN thì ghi rõ thiếu dữ liệu.** Khi chưa có cặp lần quét để so và không có danh sách holder GMGN
+  (lần này hay đã lưu), mục tiềm năng ghi "Chưa xác định được nhóm hay ví nào đang gom: GMGN không trả danh sách holder
+  nên nhãn gom/xả đều là chưa rõ." và dòng tóm tắt thứ 3 ghi "chưa xác định được ai đang gom (không có nhãn GMGN) nên
+  chưa đánh giá.", thay cho "Không thấy nhóm hay ví độc lập nào đang gom" / "không thấy nhóm đang gom nên chưa đánh giá".
+  Khi có danh sách GMGN, câu cũ giữ nguyên. Chỉ đổi chữ hiển thị.
+
 Phân tích holder ngay từ lần quét đầu: gom hay xả, và tiềm năng của nhóm đang gom. Chỉ để tham khảo. Không thêm credit Helius
 (dùng phản hồi GMGN token_holders mà chương trình đã tải sẵn).
 

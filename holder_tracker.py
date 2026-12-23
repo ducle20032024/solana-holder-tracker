@@ -1794,7 +1794,7 @@ def hi_console(ins):
 # ============================================================
 # Quy trình cho một token
 # ============================================================
-def process_token(session, cfg, symbol, mint, counter, now=None):
+def process_token(session, cfg, symbol, mint, counter, now=None, first_scans=None):
     """Quét một token. Trả về dict kết quả để xuất file (kể cả khi không ví nào đổi số dư).
     Trả về None nếu chưa có mốc trước để so sánh hoặc quét lỗi."""
     print(f"\n--> Đang quét {symbol} ({mint[:6]}...{mint[-4:]})")
@@ -1889,10 +1889,23 @@ def process_token(session, cfg, symbol, mint, counter, now=None):
         for line in hg_console(g):
             print(f"   {line}")
         finish_insights(ins, g)
+        # v1.4.3 r8: lần quét đầu cũng in đủ khối nhóm ví (ai đang cầm, gom hay xả, tiềm năng, tóm tắt),
+        # cùng thứ tự như báo cáo đầy đủ: khối nhóm ví rồi khối an toàn hợp đồng.
+        for line in hg_report(g, symbol):
+            if line.strip():
+                print(line)
         for line in hi_report(ins):
             if line.strip():
                 print(line)
         print(f"ℹ️ [{symbol}] Đây là mốc đầu tiên. Cần thêm 1 lần chạy nữa để đối soát.")
+        first = {"first_scan": True, "symbol": symbol, "mint": mint, "time_current": cur_name,
+                 "complete": snap.get("complete") is True, "incomplete_reason": snap.get("incomplete_reason"),
+                 "price_current": snap.get("price_usd"), "groups": g, "insights": ins}
+        if isinstance(first_scans, list):
+            first_scans.append(first)
+        else:
+            # gọi trực tiếp (không qua run_once): tự lưu báo cáo lần quét đầu
+            export_first_scans([first], cfg, now)
         return None
 
     result = compare_snapshots(snap, prev, exclusions, creators, cfg)
@@ -2133,6 +2146,51 @@ def render_export(results, stamp):
             lines.append("")
         lines.append("")
     return "\n".join(lines)
+
+
+def render_first_scan_export(items, stamp):
+    """v1.4.3 r8: báo cáo cho lần quét đầu (chưa có lần trước để so). Đường xuất riêng, không dùng
+    render_export vì hàm đó cần các trường đối soát (lần trước, top gom/xả...)."""
+    lines = [
+        "====================================================",
+        "  BÁO CÁO LẦN QUÉT ĐẦU (CHƯA CÓ LẦN TRƯỚC ĐỂ ĐỐI SOÁT)",
+        f"  XUẤT LÚC: {stamp}   |   holder-tracker v{VERSION}",
+        "  CHỈ ĐỂ THAM KHẢO - KHÔNG PHẢI TÍN HIỆU MUA/BÁN",
+        "====================================================",
+        "",
+    ]
+    for item in items:
+        symbol = item["symbol"]
+        lines += [
+            "----------------------------------------------------",
+            f"🟢 TOKEN: {symbol}   (mint: {item['mint']})",
+            f"Lần quét đầu: {pretty_stamp(item['time_current'])}",
+            f"Dữ liệu lần này: {'ĐỦ' if item.get('complete') else 'CHƯA ĐỦ'}",
+        ]
+        if not item.get("complete") and item.get("incomplete_reason"):
+            lines.append(f"Lý do CHƯA ĐỦ: {describe_incomplete(item.get('incomplete_reason'))}.")
+        fv = (item.get("insights") or {}).get("final_verdict")
+        g = item.get("groups") or {}
+        if fv and (fv.get("added_red") or fv.get("added_yellow")):
+            lines.append(f"KẾT LUẬN NHANH: {fv['line_ref']}")
+        elif g.get("verdict"):
+            lines.append(f"KẾT LUẬN NHANH: {g['verdict']['line_ref']}")
+        lines += ["----------------------------------------------------", ""]
+        lines += hg_report(item.get("groups"), symbol)
+        lines += hi_report(item.get("insights"))
+        lines += [f"ℹ️ [{symbol}] Đây là mốc đầu tiên. Cần thêm 1 lần chạy nữa để đối soát.", "", ""]
+    return "\n".join(lines)
+
+
+def export_first_scans(items, cfg, now=None):
+    if not items:
+        return None
+    now = as_local(now)
+    cfg.export_dir.mkdir(parents=True, exist_ok=True)
+    path = cfg.export_dir / f"FIRST_SCAN_{format_filename_stamp(now)}.txt"
+    path.write_text(render_first_scan_export(items, format_display_stamp(now)), encoding="utf-8")
+    print(f"📁 Đã xuất báo cáo lần quét đầu ra file: {path}")
+    return path
 
 
 def export_wallets_to_file(results, cfg, now=None):
@@ -2431,8 +2489,9 @@ def run_once(cfg, session=None, now=None):
           f"(MAX_PAGES={cfg.max_pages}, {HELIUS_CREDITS_PER_GETTOKENACCOUNTS} credit/trang).")
     counter = CreditCounter()
     results = []
+    first_scans = []
     for symbol, mint in tokens.items():
-        r = process_token(session, cfg, symbol, mint, counter, now)
+        r = process_token(session, cfg, symbol, mint, counter, now, first_scans=first_scans)
         if r:
             results.append(r)
     print(f"\n💳 Ước tính credit Helius đã dùng lần này: {counter.credits} "
@@ -2440,8 +2499,13 @@ def run_once(cfg, session=None, now=None):
           f" + {counter.get_token_supply_calls} lần getTokenSupply x {HELIUS_CREDITS_PER_GETTOKENSUPPLY}"
           f" + {counter.other_rpc_calls} lần RPC chuẩn khác (dò nguồn nạp, kiểm tra tài khoản do chương trình sở hữu: "
           f"{counter.program_owner_calls} lần) x {HELIUS_CREDITS_PER_STANDARD_RPC}).")
+    if first_scans:
+        export_first_scans(first_scans, cfg, now)
     if not results:
-        print("\n⚠️ Chưa có dữ liệu đối soát để báo cáo (cần ít nhất 2 lần quét hợp lệ).")
+        if first_scans:
+            print("\nℹ️ Chỉ có lần quét đầu: đã lưu báo cáo lần quét đầu; phần đối soát cần thêm 1 lần chạy nữa.")
+        else:
+            print("\n⚠️ Chưa có dữ liệu đối soát để báo cáo (cần ít nhất 2 lần quét hợp lệ).")
         return []
     export_wallets_to_file(results, cfg, now)
     print(build_console_summary(results))
