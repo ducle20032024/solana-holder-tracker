@@ -215,11 +215,11 @@ def test_potential_clearly_losing_is_not_mixed(cfg):
     g, _ = _run(cfg, [snap(before, 0), snap(after, 6)], rows, stats)
     grp = g["groups"][0]
     assert grp["move"]["status"] == "gom"
-    assert grp["track"]["status"] == "chuyen_xa"
+    assert grp["track"]["status"] == "lo"
     text = "\n".join(hg.group_lines(g))
-    assert "lịch sử lẫn lộn" not in text and "-$26,882" in text
+    assert "lịch sử lẫn lộn" not in text and "lịch sử lỗ" in text and "-$26,882" in text
     pot = [e for e in g["flow_analysis"]["accum"] if e["kind"] == "group"][0]
-    assert pot["potential"]["status"] == "chuyen_xa"
+    assert pot["potential"]["status"] == "lo"
 
 
 def test_missing_history_says_why(cfg):
@@ -228,6 +228,28 @@ def test_missing_history_says_why(cfg):
     text = "\n".join(hg.group_lines(g))
     assert "TIỀM NĂNG NHÓM ĐANG GOM" in text
     assert "GMGN có số liệu ví nhưng quá ít giao dịch" in text
+
+
+def test_losing_history_does_not_change_verdict_level(cfg):
+    # nhóm cầm >= 8% (ngưỡng "nhóm chuyên xả" -> Đỏ): trạng thái "lo" không được đổi mức so với "trung_tinh" của 1.4.2
+    before = _holders(**{fw(1): 50000, fw(2): 45000})
+    after = dict(before, **{fw(1): 60000})
+    rows = [gm_row(fw(1), funder=fw(60)), gm_row(fw(2), funder=fw(60))]
+    losing = {fw(1): {"winrate": 0.45, "buy_30d": 10, "sell_30d": 9, "realized_profit_30d": -20000},
+              fw(2): {"winrate": 0.4, "buy_30d": 8, "sell_30d": 8, "realized_profit_30d": -6882}}
+    mixed = {fw(1): {"winrate": 0.45, "buy_30d": 10, "sell_30d": 9, "realized_profit_30d": 100},
+             fw(2): {"winrate": 0.4, "buy_30d": 8, "sell_30d": 8, "realized_profit_30d": 100}}
+    g_lo, _ = _run(cfg, [snap(before, 0), snap(after, 6)], rows, losing)
+    # thư mục dữ liệu riêng: bộ đệm ví GMGN của lần chạy trước không được dùng lại
+    cfg2 = ht.Config(); cfg2.data_dir = cfg.data_dir.parent / 'other'; cfg2.labels_dir = cfg.labels_dir
+    g_mx, _ = _run(cfg2, [snap(before, 0), snap(after, 6)], rows, mixed)
+    assert g_lo["groups"][0]["pct"] >= cfg.verdict_yellow_group_pct
+    assert g_lo["groups"][0]["track"]["status"] == "lo"
+    assert g_mx["groups"][0]["track"]["status"] == "trung_tinh"   # như 1.4.2
+    assert g_lo["verdict"]["level"] == g_mx["verdict"]["level"]
+    assert g_lo["verdict"]["red"] == g_mx["verdict"]["red"]
+    assert g_lo["verdict"]["yellow"] == g_mx["verdict"]["yellow"]
+    assert "chuyên xả" not in g_lo["verdict"]["line"]
 
 
 # ---------------- 3 dòng tóm tắt ----------------

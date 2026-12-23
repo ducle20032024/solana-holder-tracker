@@ -39,7 +39,7 @@ LEVEL_TEXT = {"do": "🔴 Đỏ", "vang": "🟡 Vàng", "xanh": "🟢 Chưa th�
 MSG_REF = "(tham khảo, không phải tín hiệu mua)"
 MOVE_TEXT = {"gom": "đang gom", "xa": "đang xả", "yen": "gần như đứng yên", None: "chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so)"}
 KIND_TEXT = {"dev": "nhóm dev/team", "bundle": "nhóm bundle/sniper (vào cùng lúc)", "funder": "nhóm cùng nguồn tiền"}
-TRACK_TEXT = {"tiem_nang": "có lịch sử lời", "chuyen_xa": "có dấu hiệu chuyên xả / lịch sử lỗ",
+TRACK_TEXT = {"tiem_nang": "có lịch sử lời", "chuyen_xa": "có dấu hiệu chuyên xả", "lo": "lịch sử lỗ",
               "trung_tinh": "lịch sử lẫn lộn", "chua_du": "chưa đủ dữ liệu"}
 MSG_GROUP_LIMITS = ("Nhóm là suy đoán từ nguồn nạp SOL và thời điểm vào, có thể sót hoặc gộp nhầm. "
                     "Một người vẫn có thể dùng nhiều nguồn tiền khác nhau.")
@@ -627,10 +627,14 @@ def track_record(group, balances, wallet_stats, local, dev_wallets, cfg):
     # v1.4.3: không ví nào lời và tổng lời/lỗ đã chốt âm rõ -> lịch sử đang lỗ (trước đây rơi vào "lịch sử lẫn lộn"
     # vì classify_wallet chỉ gọi một ví là "lỗ" khi tỷ lệ thắng < 30%).
     losing = bool(known) and good == 0 and profit < 0
-    if is_dev or (flips >= 1 and bad * 2 >= len(known)) or exited >= cfg.track_dump_exits or losing:
+    if is_dev or (flips >= 1 and bad * 2 >= len(known)) or exited >= cfg.track_dump_exits:
         status = "chuyen_xa"
     elif known and good * 2 > len(known) and profit > 0:
         status = "tiem_nang"
+    elif losing:
+        # v1.4.3: trạng thái riêng "lo" ("lịch sử lỗ"). KHÔNG dùng trong bất kỳ quy tắc kết luận nào,
+        # nên mức Đỏ/Vàng/Xanh giữ đúng như 1.4.2.
+        status = "lo"
     elif known:
         status = "trung_tinh"
     else:

@@ -19,9 +19,8 @@ Phân tích holder ngay từ lần quét đầu: gom hay xả, và tiềm năng 
   thời gian đã giữ coin này và % đã bán trên coin này. Lịch sử GMGN được tra cho nhóm/ví đang gom trước, rồi mới tới các nhóm
   lớn nhất; TRACK_MAX_LOOKUPS vẫn là 12. Khi thiếu lịch sử, báo cáo ghi lý do.
 - **Lịch sử lỗ rõ**: nhóm có số liệu GMGN, không ví nào lời và tổng lời/lỗ đã chốt âm, trước đây ghi "lịch sử lẫn lộn"
-  (vì một ví chỉ bị coi là "lỗ" khi tỷ lệ thắng < 30%). Nay ghi "có dấu hiệu chuyên xả / lịch sử lỗ" kèm số.
-  Lưu ý: nhãn này dùng chung với quy tắc kết luận sẵn có "nhóm có dấu hiệu chuyên xả", nên mức kết luận có thể nặng hơn như
-  quy tắc đó đã quy định.
+  (vì một ví chỉ bị coi là "lỗ" khi tỷ lệ thắng < 30%). Nay có trạng thái riêng "lo", ghi "lịch sử lỗ" kèm số. Trạng thái này không dùng trong bất kỳ quy tắc kết luận nào,
+  nên mức Đỏ/Vàng/Xanh giữ đúng như 1.4.2.
 - **Kết luận nói riêng hai lớp**: câu kết luận thêm "Nhóm/ví lớn đang gom: ..." và "Số dư ví thường giảm ròng/không giảm ròng
   (cả cửa sổ <ngày>: ...; khoảng mới nhất <ngày>: ...)", thay vì chỉ nói số dư ví thường giảm. Nhận định xu hướng không còn
   câu "không đưa nhận định gom dù có vài ví riêng lẻ tăng số dư"; nó nói ví lớn đang gom và phần còn lại đang giảm, kèm số
