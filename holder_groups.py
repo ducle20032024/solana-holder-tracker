@@ -652,7 +652,26 @@ def track_record(group, balances, wallet_stats, local, dev_wallets, cfg):
                 display = "tiem_nang"
             elif all(x <= 0 for x in pr) and sum(pr) < 0:
                 display = "lo"
-    return {"status": status, "display_status": display, "checked": len(known), "notes": notes}
+    # r7: chữ hiển thị tính MỘT lần; nhóm/ví "lẫn lộn" nói bên nào lớn hơn nếu so được.
+    label = TRACK_TEXT[display]
+    if display == "trung_tinh":
+        label = lean_label(per_wallet_history(members, balances, wallet_stats, cfg).get("profits")) or label
+    return {"status": status, "display_status": display, "display_label": label,
+            "checked": len(known), "notes": notes}
+
+
+def lean_label(profits):
+    """'lịch sử nghiêng về lời/lỗ' khi tổng lời và tổng lỗ (theo lời/lỗ đã chốt từng ví) khác nhau;
+    None khi bằng nhau hoặc không so được."""
+    pr = [x for x in (profits or []) if x is not None]
+    win, loss = sum(x for x in pr if x > 0), -sum(x for x in pr if x < 0)
+    if not pr or not (win or loss) or win == loss:
+        return None
+    return "lịch sử nghiêng về lời" if win > loss else "lịch sử nghiêng về lỗ"
+
+
+def track_label(tr):
+    return tr.get("display_label") or TRACK_TEXT[tr.get("display_status", tr["status"])]
 
 
 def fetch_wallet_stats(wallets, cfg, getter, budget):
@@ -1037,7 +1056,7 @@ def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, co
     for n, gr in enumerate(groups):
         ok = n < cfg.track_max_groups or n in looked_ids
         gr["track"] = track_record(gr, bal_now, stats, local, dev_wallets, cfg) if ok else \
-            {"status": "chua_du", "display_status": "chua_du", "checked": 0,
+            {"status": "chua_du", "display_status": "chua_du", "display_label": TRACK_TEXT["chua_du"], "checked": 0,
              "notes": ["không tra (vượt giới hạn số nhóm được tra)"]}
     all_sorted = sorted(((w, int(v)) for w, v in cur["holders"].items()), key=lambda kv: (-kv[1], kv[0]))
     pc = lambda ws: ht.pct_of_supply(sum(bal_now.get(w, 0) for w in ws), supply)  # noqa: E731
@@ -1375,7 +1394,10 @@ def _potential(ent, stats, local, dev_wallets, cfg, now_ts):
             notes.append(ent["no_history_reason"])
     if status in ("tiem_nang", "trung_tinh") and lab.get("code") == "ban_bot":
         notes.append("lưu ý: GMGN ghi đã bán bớt trên coin này")
-    return {"status": status, "notes": notes, "checked": tr["checked"]}
+    label = TRACK_TEXT[status]
+    if status == "trung_tinh":
+        label = lean_label(pw.get("profits")) or label
+    return {"status": status, "label": label, "notes": notes, "checked": tr["checked"]}
 
 
 def analyze_flow(g, cfg, cur, flow, n_rows, indep, snaps, stats_lookup, local, dev_wallets, solo_kind=None,
@@ -1514,7 +1536,7 @@ def flow_lines(g):
         lines.append(f"  - Không thấy nhóm hay ví độc lập nào đang gom (theo {src}).")
     def pline(e):
         p = e["potential"]
-        lab = TRACK_TEXT[p["status"]]
+        lab = p.get("label") or TRACK_TEXT[p["status"]]
         return (f"  - {e['name']}, cầm {ht.fmt_pct(e['pct'])} (đang gom theo {e['basis']}): "
                 f"{lab}" + (f" ({'; '.join(p['notes'])})" if p["notes"] else ""))
     acc_groups = [e for e in fa["accum"] if e["kind"] == "group"]
@@ -1526,7 +1548,7 @@ def flow_lines(g):
     if len(acc_solo) > 10:
         pc = {}
         for e in acc_solo[10:]:
-            t = TRACK_TEXT[e["potential"]["status"]]
+            t = e["potential"].get("label") or TRACK_TEXT[e["potential"]["status"]]
             pc[t] = pc.get(t, 0) + 1
         lines.append(f"  - (+{len(acc_solo) - 10} ví đứng riêng đang gom nhỏ hơn: "
                      + ", ".join(f"{v} {k}" for k, v in pc.items()) + ")")
@@ -1561,13 +1583,14 @@ def group_potential_sentence(e):
         pr = [x for x in ((e.get("per_wallet") or {}).get("profits") or []) if x is not None]
         win, loss = sum(x for x in pr if x > 0), -sum(x for x in pr if x < 0)
         if pr and (win or loss):
-            if win > loss:
-                verdict = f"lịch sử nghiêng về lời: +${win:,.0f} so với -${loss:,.0f}"
-            elif loss > win:
-                verdict = f"lịch sử nghiêng về lỗ: -${loss:,.0f} so với +${win:,.0f}"
-            else:
+            base = p.get("label") or TRACK_TEXT[st]
+            if base.startswith("lịch sử nghiêng"):
+                verdict = base + (f": +${win:,.0f} so với -${loss:,.0f}" if win > loss
+                                  else f": -${loss:,.0f} so với +${win:,.0f}")
+                return head + verdict + (" (" + "; ".join(bits[1:]) + ")." if len(bits) > 1 else ".")
+            if win == loss:
                 verdict = f"lịch sử lẫn lộn, lời và lỗ bằng nhau: +${win:,.0f} so với -${loss:,.0f}"
-            return head + verdict + (" (" + "; ".join(bits[1:]) + ")." if len(bits) > 1 else ".")
+                return head + verdict + (" (" + "; ".join(bits[1:]) + ")." if len(bits) > 1 else ".")
     verdict = {"tiem_nang": "có tiềm năng theo lịch sử lời",
                "lo": "không thấy tiềm năng: lịch sử đang lỗ",
                "chuyen_xa": "không thấy tiềm năng: có dấu hiệu chuyên xả",
@@ -1636,7 +1659,7 @@ def summary3_lines(g):
     if fa["accum"]:
         pc = {}
         for e in fa["accum"]:
-            t = TRACK_TEXT[e["potential"]["status"]]
+            t = e["potential"].get("label") or TRACK_TEXT[e["potential"]["status"]]
             pc[t] = pc.get(t, 0) + 1
         ng = sum(1 for e in fa["accum"] if e["kind"] == "group")
         l3 = (f"  - Nhóm đang gom có tiềm năng không: {ng} nhóm và {len(fa['accum']) - ng} ví đứng riêng đang gom: "
@@ -1700,7 +1723,7 @@ def group_lines(g, symbol="", max_groups=6):
             lines.append(f"    Vì sao gộp: {'; '.join(gr['reasons'][:3])}")
         ds = tr.get("display_status", tr["status"])
         why = f" ({gr['no_history_reason']})" if ds == "chua_du" and gr.get("no_history_reason") else ""
-        lines.append(f"    Lịch sử: {TRACK_TEXT[ds]}" + why
+        lines.append(f"    Lịch sử: {track_label(tr)}" + why
                      + (f" ({'; '.join(tr['notes'])})" if tr["notes"] and ds != "chua_du" else ""))
         lines.append("    Ví: " + ", ".join(short(w) for w in gr["members"][:6])
                      + (f" (+{len(gr['members']) - 6} ví)" if len(gr["members"]) > 6 else ""))

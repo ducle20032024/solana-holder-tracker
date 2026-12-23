@@ -131,3 +131,6 @@ Who really holds the coin: real-holder view, same-owner groups, group track reco
 - Danh sách GMGN đã lưu không có ngày lưu: coi như quá cũ, không dùng, ghi rõ.
 - Câu tiềm năng nhóm lẫn lộn: nói bên nào lớn hơn ("lịch sử nghiêng về lời/lỗ: ... so với ...").
 - Dòng tóm tắt gom/xả thêm câu xu hướng chung dùng lại dữ kiện của kết luận.
+
+### v1.4.3 vòng 7
+- Chữ hiển thị của lịch sử "lẫn lộn" tính một lần (lean_label): "lịch sử nghiêng về lời/lỗ" khi tổng lời và tổng lỗ khác nhau; dùng ở phần nhóm cũ, tiềm năng, câu tóm tắt từng nhóm và dòng đếm tóm tắt. Chỉ đổi chữ, không đổi đầu vào kết luận.
