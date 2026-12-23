@@ -1143,6 +1143,14 @@ def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, co
     if fa["short_pair"]:
         _use_gmgn_basis_for_short_pair(fa, fa["stats"], local, dev_wallets, cfg, cur, history=[sn for _, sn in entries],
                                        flow=flow)
+    if not data_ok and not groups:
+        # r21: thiếu dữ liệu nguồn tiền / bundle và không gộp được nhóm nào -> không gọi ví đứng riêng là
+        # "độc lập" (chưa xét được nhóm). Nếu vẫn gộp được nhóm (ví dụ từ danh sách GMGN đã lưu) thì giữ chữ cũ.
+        # Chỉ đổi tên hiển thị, sau khi đã sắp xếp/đánh giá; thứ tự và kết quả không đổi.
+        for e in fa["entities"]:
+            if e.get("kind") == "wallet" and str(e.get("name", "")).startswith(SOLO_NAME + " "):
+                e["name"] = SOLO_NAME_UNKNOWN + e["name"][len(SOLO_NAME):]
+        fa["solo_unknown"] = True
     stats = fa.pop("stats")
     fa["lookup_order"] = lookup_order_log
     fa["gmgn_saved_from"] = flow_saved_from
@@ -1544,6 +1552,12 @@ def _potential(ent, stats, local, dev_wallets, cfg, now_ts):
     return {"status": status, "label": label, "notes": notes, "checked": tr["checked"]}
 
 
+# r21: tên ví đứng riêng trong top; khi data_ok=False (thiếu nguồn tiền / bundle) dùng tên thứ hai.
+SOLO_NAME = "Ví độc lập"
+SOLO_NAME_UNKNOWN = "Ví chưa rõ nhóm"
+MSG_DATA_MISSING = "chưa rõ (nguồn tiền / bundle chưa đủ dữ liệu)"
+
+
 def analyze_flow(g, cfg, cur, flow, n_rows, indep, snaps, stats_lookup, local, dev_wallets, solo_kind=None,
                  history=None):
     """Gắn nhãn GMGN cho nhóm và ví độc lập, chọn nhóm đang gom, đánh giá tiềm năng, tạo 3 dòng tóm tắt.
@@ -1707,7 +1721,8 @@ def flow_lines(g):
         lines.append(f"  - (+{len(rest)} ví đứng riêng nhỏ hơn: "
                      + ", ".join(f"{v} {FLOW_TEXT[k]}" for k, v in cnt.items()) + ")")
     if not ents:
-        lines.append("  - Không có nhóm hay ví độc lập nào trong top để xét.")
+        _solo = "ví chưa rõ nhóm" if fa.get("solo_unknown") else "ví độc lập"   # r21
+        lines.append(f"  - Không có nhóm hay {_solo} nào trong top để xét.")
     lines.append("  - \"Đã mua rồi chuyển bớt đi\" nghĩa là token được CHUYỂN đi, có thể sang ví khác của cùng chủ;"
                  " không phải bằng chứng xả, trừ khi số dư giảm giữa các lần quét.")
     lines.append("")
@@ -1717,7 +1732,8 @@ def flow_lines(g):
             lines.append("  - " + MSG_NO_GMGN_LIST_ACCUM)
         else:
             src = "so sánh số dư" if fa["has_pair"] else "nhãn GMGN"
-            lines.append(f"  - Không thấy nhóm hay ví độc lập nào đang gom (theo {src}).")
+            _solo = "ví chưa rõ nhóm" if fa.get("solo_unknown") else "ví độc lập"   # r21
+            lines.append(f"  - Không thấy nhóm hay {_solo} nào đang gom (theo {src}).")
     def pline(e):
         p = e["potential"]
         lab = p.get("label") or TRACK_TEXT[p["status"]]
@@ -1960,12 +1976,18 @@ def group_lines(g, symbol="", max_groups=6):
                  f"(nếu tính cả pool/sàn: {ht.fmt_pct(g['top10_raw_pct'])}); "
                  f"top {g['top_k']} ví thật cầm {ht.fmt_pct(g['topk_real_pct'])}")
     exited = f"; {g['creator_exited']}/{g['creator_count']} ví tạo token không còn giữ" if g.get("creator_exited") else ""
-    lines.append(f"  - Dev (ví tạo token, ví được dev nạp SOL, ví dev-tracer): {g['dev_count']} ví, "
-                 f"cầm {ht.fmt_pct(g['dev_pct'])}, {ms(g['dev_move'])}{exited}")
+    # r21: data_ok=False -> dev/bundle không có số liệu, không ghi "0 ví, cầm 0.00%" như đã xét.
+    # Chỉ thay khi số đó bằng 0 (không có gì được tìm thấy); số khác 0 là đã tìm thấy nên giữ nguyên.
+    _miss = not g["data_ok"]
+    _dev = MSG_DATA_MISSING if _miss and not g["dev_count"] and not g["dev_pct"] else f"{g['dev_count']} ví, cầm {ht.fmt_pct(g['dev_pct'])}"
+    _bun = MSG_DATA_MISSING if _miss and not g["bundle_count"] and not g["bundle_pct"] else f"{g['bundle_count']} ví, cầm {ht.fmt_pct(g['bundle_pct'])}"
+    _db = MSG_DATA_MISSING if _miss and not g["devbundle_count"] and not g["devbundle_pct"] else f"{g['devbundle_count']} ví, cầm {ht.fmt_pct(g['devbundle_pct'])}"
+    lines.append(f"  - Dev (ví tạo token, ví được dev nạp SOL, ví dev-tracer): {_dev}, "
+                 f"{ms(g['dev_move'])}{exited}")
     lines.append(f"  - Bundle/sniper (vào trong {g['bundle_first_seconds']:g} giây đầu VÀ còn cầm "
-                 f">= {g['bundle_min_hold_pct']:g}% supply): {g['bundle_count']} ví, cầm {ht.fmt_pct(g['bundle_pct'])}, "
+                 f">= {g['bundle_min_hold_pct']:g}% supply): {_bun}, "
                  f"{ms(g['bundle_move'])}")
-    lines.append(f"  - Dev + bundle cộng lại: {g['devbundle_count']} ví, cầm {ht.fmt_pct(g['devbundle_pct'])}, "
+    lines.append(f"  - Dev + bundle cộng lại: {_db}, "
                  f"{ms(g['devbundle_move'])}")
     if g.get("gmgn_stop"):
         lines.append(f"  - GMGN dừng sớm: {g['gmgn_stop']}. Phần nguồn tiền / lịch sử có thể thiếu.")
@@ -1974,7 +1996,10 @@ def group_lines(g, symbol="", max_groups=6):
     elif not g["gmgn_ok"]:
         lines.append(f"  - GMGN không trả dữ liệu; nguồn nạp lấy từ Helius/bộ đệm cho {g['known_funders']} ví top.")
     if not g["groups"]:
-        lines.append("  - Không thấy nhóm ví cùng chủ trong top ví thật.")
+        if not g["data_ok"]:   # r21: nhóm rỗng vì thiếu nguồn tiền, không phải đã xét và không thấy
+            lines.append("  - Chưa xét được nhóm ví cùng chủ trong top ví thật (nguồn tiền / bundle chưa đủ dữ liệu).")
+        else:
+            lines.append("  - Không thấy nhóm ví cùng chủ trong top ví thật.")
     for gr in g["groups"][:max_groups]:
         tr = gr["track"]
         ind = " [nhóm gộp gián tiếp: các ví nối nhau qua nhiều liên kết, độ tin cậy thấp hơn]" if gr.get("indirect") else ""
@@ -2010,12 +2035,18 @@ def console_lines(g):
         mv = _move_str(g["devbundle_move"], True, _fa.get("short_pair_seconds"), _fa.get("short_pair_gap_hours", 2.0))
     else:
         mv = MOVE_TEXT[g["devbundle_move"]["status"]]
-    if _fa.get("short_pair"):
+    _miss = not g["data_ok"]   # r21
+    _bmiss = _miss and not g["bundle_count"] and not g["bundle_pct"]   # r21: bundle khác 0 thì giữ số
+    if _bmiss:
+        bundle = f"bundle chưa rõ ({mv})" if not _fa.get("short_pair") else f"bundle chưa rõ: {mv}"
+    elif _fa.get("short_pair"):
         # r15: mv đã có ngoặc -> dùng dấu ":" để không bị ngoặc lồng
         bundle = f"bundle {g['bundle_pct']:.1f}%: {mv}"
     else:
         bundle = f"bundle {g['bundle_pct']:.1f}% ({mv})"
-    out.append(f"Top 10 ví thật {g['top10_real_pct']:.1f}% (đã loại {g['removed_total']} ví) | dev {g['dev_pct']:.1f}% | "
+    dev = "dev chưa rõ" if _miss and not g["dev_count"] and not g["dev_pct"] else f"dev {g['dev_pct']:.1f}%"
+    ngrp = "nhóm cùng chủ chưa rõ" if _miss and not g["groups"] else f"{len(g['groups'])} nhóm cùng chủ"
+    out.append(f"Top 10 ví thật {g['top10_real_pct']:.1f}% (đã loại {g['removed_total']} ví) | {dev} | "
                f"{bundle} | "
-               f"{len(g['groups'])} nhóm cùng chủ")
+               f"{ngrp}")
     return out

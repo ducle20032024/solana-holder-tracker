@@ -2,6 +2,23 @@
 
 ## 1.4.3
 
+### Vòng 21
+- Khi thiếu dữ liệu nguồn tiền / bundle (data_ok=False, ví dụ mẫu Jimothy 23/12 22:58: GMGN bị chặn HTTP 429,
+  Helius dự phòng không dò được nguồn nạp), báo cáo ghi như thể đã xét và không thấy dev/bundle/nhóm.
+  Chỉ đổi chữ, và chỉ khi data_ok=False:
+  - Dòng console "Top 10 ví thật ... | dev 0.0% | bundle 0.0% ... | 0 nhóm cùng chủ": dev/bundle bằng 0 ghi
+    "dev chưa rõ" / "bundle chưa rõ"; "0 nhóm cùng chủ" ghi "nhóm cùng chủ chưa rõ".
+  - Khối chi tiết (console lần quét đầu, export, Telegram): dòng Dev, Bundle/sniper và Dev + bundle cộng lại có
+    "0 ví, cầm 0.00%" đổi thành "chưa rõ (nguồn tiền / bundle chưa đủ dữ liệu)"; giữ đuôi
+    "; 1/1 ví tạo token không còn giữ". Số khác 0 (đã tìm thấy, ví dụ từ danh sách GMGN đã lưu) giữ nguyên.
+  - "Không thấy nhóm ví cùng chủ trong top ví thật." đổi thành "Chưa xét được nhóm ví cùng chủ trong top ví thật
+    (nguồn tiền / bundle chưa đủ dữ liệu)."
+  - "Ví độc lập" đổi thành "Ví chưa rõ nhóm" ở mục GOM HAY XẢ, dòng tiềm năng và dòng tóm tắt "Ai đang cầm",
+    khi data_ok=False và không gộp được nhóm nào. Hai câu chung "Không có nhóm hay ví độc lập nào trong top để xét."
+    và "Không thấy nhóm hay ví độc lập nào đang gom (theo ...)." đổi tương tự.
+- Khi data_ok=True (kể cả GMGN lỗi nhưng Helius/bộ đệm đủ nguồn nạp) giữ nguyên chữ cũ.
+- Chỉ đổi chữ; mức Đỏ/Vàng/Xanh, gom/xả, tiềm năng, ngưỡng không đổi.
+
 ### Vòng 20
 - Câu mở đầu kết luận của vòng 19 ("Không thấy cờ đỏ, nhưng số dư ví thường giảm ròng theo cả cửa sổ" khi khoảng mới
   nhất tăng) bị lặp chữ "nhưng". Đổi "nhưng" thứ hai thành "còn": "Không thấy cờ đỏ, nhưng cả cửa sổ 15/12 20:45 ->
