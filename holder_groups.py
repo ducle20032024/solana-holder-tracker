@@ -653,10 +653,29 @@ def track_record(group, balances, wallet_stats, local, dev_wallets, cfg):
             elif all(x <= 0 for x in pr) and sum(pr) < 0:
                 display = "lo"
     # r7: chữ hiển thị tính MỘT lần; nhóm/ví "lẫn lộn" nói bên nào lớn hơn nếu so được.
+    # r11: status "chua_du" vì ví ít giao dịch trong 30 ngày và GMGN không có tỷ lệ thắng, nhưng GMGN vẫn có
+    # lời/lỗ đã chốt khác 0 -> nhãn HIỂN THỊ theo lời/lỗ đã chốt (âm: "lịch sử lỗ"; dương: "có lịch sử lời";
+    # lẫn lộn: "lịch sử nghiêng về ..."). "status" giữ "chua_du" nên kết luận Đỏ/Vàng/Xanh không đổi.
+    # Lời/lỗ đã chốt bằng 0 hoặc không có: giữ "chưa đủ dữ liệu".
+    few_trades_basis = False
+    if status == "chua_du":
+        pr = [st["realized_profit_30d"] for w in picked
+              if (st := wallet_stats.get(w)) and st.get("winrate") is None
+              and st.get("realized_profit_30d") is not None]
+        if any(x != 0 for x in pr):
+            few_trades_basis = True
+            if all(x >= 0 for x in pr):
+                display = "tiem_nang"
+            elif all(x <= 0 for x in pr):
+                display = "lo"
+            else:
+                display = "trung_tinh"
+            notes = [n for n in notes if n != "chưa đủ dữ liệu"]
     label = TRACK_TEXT[display]
     if display == "trung_tinh":
         label = lean_label(per_wallet_history(members, balances, wallet_stats, cfg).get("profits")) or label
     return {"status": status, "display_status": display, "display_label": label,
+            "few_trades_basis": few_trades_basis,
             "checked": len(known), "notes": notes}
 
 
@@ -1212,6 +1231,23 @@ def _dur(seconds):
     return f"{h:.1f} giờ" if h >= 1 else f"{seconds / 60:.0f} phút"
 
 
+def out_ratio_text(lab):
+    """r11: phần trăm 'đã chuyển đi' đi kèm nhãn GMGN. Khi chuyển đi > 100% lượng đã mua (ví chủ yếu nhận token
+    chuyển vào, tự mua rất ít), so với lượng đã mua CỘNG nhận chuyển vào nếu tỷ lệ đó <= 100%; nếu không thì bỏ
+    phần trăm. Chỉ đổi chữ, không đổi nhãn gom/xả. Trả về '' khi không ghi phần trăm."""
+    r = lab.get("out_ratio")
+    if r is None:
+        return ""
+    if r <= 1:
+        return f"{r * 100:.0f}% lượng đã mua"
+    tout, buy, tin = lab.get("tout"), lab.get("buy"), lab.get("tin")
+    if tout is not None and (tin or 0) > 0 and (buy or 0) + (tin or 0) > 0:
+        rr = tout / ((buy or 0) + tin)
+        if rr <= 1:
+            return f"{rr * 100:.0f}% lượng đã mua cộng nhận chuyển vào"
+    return ""
+
+
 def flow_detail(lab):
     """Lý do bằng số đi kèm nhãn GMGN."""
     if not lab or lab.get("code") is None:
@@ -1234,11 +1270,11 @@ def flow_detail(lab):
         if code == "ban_bot" and lab.get("tin"):
             parts.append(f"nhận chuyển vào {_fmt_amt(lab['tin'])}")
         if lab.get("tout"):
-            r = lab.get("out_ratio")
-            parts.append(f"đã chuyển đi {_fmt_amt(lab['tout'])}"
-                         + (f" ({r * 100:.0f}% lượng đã mua)" if r is not None else ""))
+            rt = out_ratio_text(lab)
+            parts.append(f"đã chuyển đi {_fmt_amt(lab['tout'])}" + (f" ({rt})" if rt else ""))
     if code == "chuyen_di" and lab.get("out_ratio") is not None and not lab.get("tout"):
-        parts.append(f"đã chuyển đi {lab['out_ratio'] * 100:.0f}% lượng đã mua")
+        rt = out_ratio_text(lab)
+        parts.append(f"đã chuyển đi {rt}" if rt else "đã chuyển đi nhiều hơn lượng đã mua")
     return ", ".join(parts)
 
 
@@ -1249,7 +1285,8 @@ def flow_text(lab, outside_n=None):
         return f"chưa rõ (ngoài danh sách GMGN ({outside_n} ví đầu))" if outside_n else "chưa rõ"
     t = lab["text"]
     if lab["code"] == "chuyen_di" and lab.get("out_ratio") is not None:
-        t += f" (đã chuyển đi {lab['out_ratio'] * 100:.0f}% lượng đã mua)"
+        rt = out_ratio_text(lab)
+        t += f" (đã chuyển đi {rt})" if rt else " (đã chuyển đi nhiều hơn lượng đã mua)"
     return t
 
 
@@ -1393,6 +1430,9 @@ def _potential(ent, stats, local, dev_wallets, cfg, now_ts):
         notes.insert(0, "lịch sử lời/lỗ: chưa đủ dữ liệu")
         if ent.get("no_history_reason"):
             notes.append(ent["no_history_reason"])
+    elif tr.get("few_trades_basis") and ent.get("no_history_reason"):
+        # r11: nhãn đã xét theo lời/lỗ đã chốt, vẫn ghi rõ ví ít giao dịch trong 30 ngày
+        notes.append(ent["no_history_reason"])
     if status in ("tiem_nang", "trung_tinh") and lab.get("code") == "ban_bot":
         notes.append("lưu ý: GMGN ghi đã bán bớt trên coin này")
     label = TRACK_TEXT[status]

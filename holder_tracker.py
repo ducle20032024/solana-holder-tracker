@@ -1400,6 +1400,26 @@ MSG_NOT_BUY = ("\"Số dư tăng\" có thể là mua, cũng có thể là nhận
                "chương trình không đọc giao dịch nên không nói là đã mua.")
 
 
+def no_dist_warning_text(last, cfg):
+    """v1.4.3 r11: câu 'Không bật cảnh báo xả' ghi ĐÚNG lý do của khoảng mới nhất, theo cùng điều kiện với
+    cảnh báo xả (giá tăng >= dist_price_rise_pct VÀ số dư ví thường giảm ròng: net < dist_net_pct).
+    Chỉ đổi chữ; điều kiện bật cảnh báo không đổi."""
+    pp, np_ = last["price_pct"], last["net_pct"]
+    price_ok = pp >= cfg.dist_price_rise_pct
+    net_ok = np_ < cfg.dist_net_pct
+    rule = " (cảnh báo xả cần giá tăng đủ ngưỡng VÀ số dư ví thường giảm ròng)"
+    net_thr = "" if cfg.dist_net_pct == 0 else f" (ngưỡng {cfg.dist_net_pct:g}% supply)"
+    price_part = (f"giá khoảng mới nhất thay đổi {pp:+.2f}%, "
+                  + ("đã tăng đủ" if price_ok else "chưa tăng đủ") + f" ngưỡng {cfg.dist_price_rise_pct:g}%")
+    net_part = (f"số dư ví thường khoảng này {np_:+.2f}% supply, "
+                + ("đang giảm ròng" if net_ok else "không giảm ròng") + net_thr)
+    if not price_ok and net_ok:
+        return f"Không bật cảnh báo xả: {price_part}{rule}. Số dư ví thường khoảng này: {np_:+.2f}% supply."
+    if price_ok and not net_ok:
+        return f"Không bật cảnh báo xả: {price_part}, nhưng {net_part}{rule}."
+    return f"Không bật cảnh báo xả: {price_part}; {net_part}{rule}."
+
+
 def analyze_trend(entries, exclusions, cfg=None):
     """Xu hướng qua nhiều lần quét. entries: (tên, snap) cũ -> mới, phần tử cuối là ảnh hiện tại.
     Không gọi mạng. Trả về dict gồm số liệu và các dòng kết luận (conclusion)."""
@@ -1450,7 +1470,7 @@ def analyze_trend(entries, exclusions, cfg=None):
             out["dist_warning"] = True
             out["dist_status"] = MSG_DIST_WARN
         else:
-            out["dist_status"] = "Không bật cảnh báo xả (giá chưa tăng đủ ngưỡng hoặc số dư ví thường không giảm ròng)."
+            out["dist_status"] = no_dist_warning_text(last, cfg)
     else:
         out["dist_status"] = (f"{MSG_NO_DIST_PRICE} (chưa có lần quét ĐỦ dữ liệu nào cách lần này "
                               f"ít nhất {cfg.chain_min_gap_hours:g} giờ)")

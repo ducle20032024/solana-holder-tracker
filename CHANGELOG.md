@@ -2,6 +2,18 @@
 
 ## 1.4.3
 
+### Vòng 11
+- Câu "Không bật cảnh báo xả (giá chưa tăng đủ ngưỡng hoặc số dư ví thường không giảm ròng)." nay ghi đúng lý do của
+  khoảng mới nhất, theo cùng điều kiện với cảnh báo xả (giá tăng >= DIST_PRICE_RISE_PCT VÀ số dư ví thường giảm ròng).
+  Ví dụ: "Không bật cảnh báo xả: giá khoảng mới nhất thay đổi -1.96%, chưa tăng đủ ngưỡng 5% (cảnh báo xả cần giá tăng đủ
+  ngưỡng VÀ số dư ví thường giảm ròng). Số dư ví thường khoảng này: -0.27% supply." Điều kiện bật cảnh báo không đổi.
+- Tiềm năng: ví/nhóm "chưa đủ dữ liệu" vì ít giao dịch trong 30 ngày và GMGN không có tỷ lệ thắng, nhưng GMGN có lời/lỗ
+  đã chốt khác 0, nay hiện nhãn theo lời/lỗ đã chốt (âm: "lịch sử lỗ", dương: "có lịch sử lời", lẫn lộn: "lịch sử nghiêng
+  về lời/lỗ"). Chỉ đổi nhãn hiển thị; trạng thái dùng cho kết luận giữ nguyên nên mức Đỏ/Vàng/Xanh không đổi. Lời/lỗ đã
+  chốt bằng 0 hoặc không có: vẫn "chưa đủ dữ liệu".
+- Nhãn GMGN: khi "đã chuyển đi" > 100% lượng đã mua (ví chủ yếu nhận chuyển vào), phần trăm được so với lượng đã mua cộng
+  nhận chuyển vào, ví dụ "(48% lượng đã mua cộng nhận chuyển vào)"; nếu vẫn > 100% thì bỏ phần trăm. Nhãn gom/xả không đổi.
+
 ### Vòng 10
 - Cảnh báo khi ảnh chụp CHƯA ĐỦ: "Sẽ KHÔNG xếp hạng gom/xả." đổi thành "Sẽ KHÔNG xếp hạng TOP VÍ GOM/XẢ giữa các lần quét." để không bị hiểu là không có nhãn gom/xả theo GMGN. Chỉ đổi chữ.
 
