@@ -2018,8 +2018,9 @@ def gap_lines(item):
         return []
     out = [f"Khoảng cách giữa hai lần quét: {format_gap(gap)}"]
     if gap < SHORT_GAP_SECONDS:
-        out.append("⚠️ Hai lần quét cách nhau rất ngắn nên gần như không có biến động thật. "
-                   "Nên chạy cách nhau ít nhất vài giờ.")
+        # r15: không nói "gần như không có biến động thật" (báo cáo vẫn phân tích gom/xả theo GMGN)
+        out.append(f"⚠️ Hai lần quét chỉ cách {format_gap(gap)}: thay đổi số dư trong khoảng này chưa đủ để kết luận "
+                   "gom hay xả; gom/xả xem ở mục GOM HAY XẢ.")
     return out
 
 
@@ -2056,16 +2057,30 @@ def price_header_lines(item):
             f"lần này {_fmt_price(item.get('price_current'))}"]
 
 
-def _fmt_row_lines(w, symbol, verb):
+def _row_amount_decimals(w, dec=None):
+    """v1.4.3 r15: số chữ số thập phân để hiện một dòng ví. Mặc định 2; nếu thay đổi khác 0 nhưng làm tròn 2 chữ số
+    thành 0.00 thì tăng dần tới khi thấy thay đổi (tối đa số decimals của token, hoặc 18 nếu không biết)."""
+    d = w.get("diff_raw", w.get("diff"))
+    if not d:
+        return 2
+    limit = int(dec) if dec is not None and int(dec) > 2 else (18 if dec is None else 2)
+    nd = 2
+    while nd < limit and round(abs(w["diff"]), nd) == 0:
+        nd += 1
+    return nd
+
+
+def _fmt_row_lines(w, symbol, verb, dec=None):
     notes = f"  [{'; '.join(w['notes'])}]" if w["notes"] else ""
     tag_new = "  🔥 [VÍ MỚI - lần đầu xuất hiện trong dữ liệu ĐỦ]" if w["status"] == "moi" else ""
     tag_out = "  [ĐÃ BÁN SẠCH]" if w["status"] == "thoat" else ""
     if w.get("near_exit"):
         tag_out = f"  [GẦN NHƯ BÁN SẠCH - còn {fmt_pct(w['remaining_pct'])} số dư cũ]"
+    nd = _row_amount_decimals(w, dec)   # r15
     return [
         f"  - Ví: {w['wallet']}{tag_new}{tag_out}{notes}",
-        f"    {verb}: {w['diff']:+,.2f} {symbol} ({w['pct_supply_diff']:+.4f}% supply) "
-        f"| Trước: {w['prev']:,.2f} -> Nay: {w['current']:,.2f} "
+        f"    {verb}: {w['diff']:+,.{nd}f} {symbol} ({w['pct_supply_diff']:+.4f}% supply) "
+        f"| Trước: {w['prev']:,.{nd}f} -> Nay: {w['current']:,.{nd}f} "
         f"({w['pct_supply_current']:.4f}% supply)",
         *_rank_line(w),
         f"    Soi ví: https://solscan.io/account/{w['wallet']}",
@@ -2117,6 +2132,26 @@ def short_pair_move_labels(sp):
             f"Số dư giảm ({when}, chưa đủ {gap:g} giờ để gọi là xả)")
 
 
+def close_pair_of(item):
+    """v1.4.3 r15: nhãn tăng/giảm số dư cho danh sách ví thay đổi GIỮA HAI LẦN QUÉT GẦN NHẤT.
+    Danh sách này luôn so với lần quét liền trước, nên xét khoảng cách gap_seconds của chính cặp đó:
+      - gap < CHAIN_MIN_GAP_HOURS (dù có short_pair hay không) -> (gap, số giờ tối thiểu)
+      - gap >= CHAIN_MIN_GAP_HOURS -> None (giữ chữ "Gom"/"Xả")
+      - không biết gap -> như r14 (short_pair_of). Chỉ dùng để đổi chữ."""
+    item = item or {}
+    gap = item.get("gap_seconds")
+    if gap is None:
+        return short_pair_of(item)
+    hours = (item.get("trend") or {}).get("min_gap_hours")
+    if hours is None:
+        hours = ((item.get("groups") or {}).get("flow_analysis") or {}).get("short_pair_gap_hours")
+        if hours is None:
+            hours = 2.0
+    if gap < hours * 3600.0:
+        return gap, hours
+    return None
+
+
 def render_export(results, stamp):
     lines = [
         "====================================================",
@@ -2158,7 +2193,7 @@ def render_export(results, stamp):
             *hi_report(item.get("insights")),
             *trend_lines(item, symbol),
         ]
-        sp = short_pair_of(item)   # r14: quét lại sát nhau -> không gọi thay đổi số dư là gom/xả
+        sp = close_pair_of(item)   # r15: hai lần quét gần nhất cách < 2 giờ -> không gọi thay đổi số dư là gom/xả
         if sp:
             when = _short_pair_when(sp[0])
             title_up = f"  [VÍ TĂNG SỐ DƯ NHIỀU NHẤT {when} - chưa đủ {sp[1]:g} giờ để gọi là gom]:"
@@ -2173,21 +2208,21 @@ def render_export(results, stamp):
         elif not item["top_accumulating"]:
             lines += ["  (không có)", ""]
         for w in item["top_accumulating"]:
-            lines += _fmt_row_lines(w, symbol, verb_up)
+            lines += _fmt_row_lines(w, symbol, verb_up, item.get("decimals"))
         lines.append(title_down)
         if not item.get("cur_complete") or not item.get("prev_complete"):
             lines += ["  (không xếp hạng vì dữ liệu chưa đủ — xem mục KHÔNG RÕ)", ""]
         elif not item["top_distributing"]:
             lines += ["  (không có)", ""]
         for w in item["top_distributing"]:
-            lines += _fmt_row_lines(w, symbol, verb_down)
+            lines += _fmt_row_lines(w, symbol, verb_down, item.get("decimals"))
         if item.get("suspects"):
             lines += [
                 f"  [NGHI POOL/CEX/PDA - {item['suspect_count']} ví, KHÔNG xếp hạng gom/xả] "
                 "Biến động của pool/sàn chủ yếu phản ánh người khác mua bán, không phải một cá mập gom/xả:",
             ]
             for w in item["suspects"]:
-                lines += _fmt_row_lines(w, symbol, "Tăng" if w["diff_raw"] > 0 else "Giảm")
+                lines += _fmt_row_lines(w, symbol, "Tăng" if w["diff_raw"] > 0 else "Giảm", item.get("decimals"))
         if item["unknown_count"]:
             lines += [
                 f"  [KHÔNG RÕ / ĐỘ TIN CẬY THẤP - {item['unknown_count']} ví] "
@@ -2469,7 +2504,7 @@ def build_console_summary(results, top=3):
                          f"({sm['exit_count']} bán sạch/gần sạch) | chênh lệch ví thường {sm['net_pct']:+.4f}% supply")
             if sm["excluded_changed"]:
                 lines.append(f"   Ví pool/hạ tầng đã loại: {sm['excluded_net_pct']:+.4f}% supply")
-        sp = short_pair_of(r)   # r14
+        sp = close_pair_of(r)   # r15
         labels = short_pair_move_labels(sp) if sp else ("Gom", "Xả")
         for title, rows in ((labels[0], r.get("top_accumulating", [])[:top]),
                             (labels[1], r.get("top_distributing", [])[:top])):
@@ -2496,7 +2531,7 @@ def build_telegram_text(results):
         if sm:
             lines.append(f"Ví tăng {sm['up_count']} | ví giảm {sm['down_count']} | "
                          f"chênh lệch ví thường {sm['net_pct']:+.4f}% supply")
-        sp = short_pair_of(r)   # r14
+        sp = close_pair_of(r)   # r15
         labels = short_pair_move_labels(sp) if sp else ("Gom", "Xả")
         for title, rows in ((labels[0], r["top_accumulating"][:5]), (labels[1], r["top_distributing"][:5])):
             for w in rows:

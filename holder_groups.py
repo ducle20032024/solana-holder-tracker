@@ -1901,7 +1901,12 @@ def console_lines(g):
         mv = _move_str(g["devbundle_move"], True, _fa.get("short_pair_seconds"), _fa.get("short_pair_gap_hours", 2.0))
     else:
         mv = MOVE_TEXT[g["devbundle_move"]["status"]]
+    if _fa.get("short_pair"):
+        # r15: mv đã có ngoặc -> dùng dấu ":" để không bị ngoặc lồng
+        bundle = f"bundle {g['bundle_pct']:.1f}%: {mv}"
+    else:
+        bundle = f"bundle {g['bundle_pct']:.1f}% ({mv})"
     out.append(f"Top 10 ví thật {g['top10_real_pct']:.1f}% (đã loại {g['removed_total']} ví) | dev {g['dev_pct']:.1f}% | "
-               f"bundle {g['bundle_pct']:.1f}% ({mv}) | "
+               f"{bundle} | "
                f"{len(g['groups'])} nhóm cùng chủ")
     return out

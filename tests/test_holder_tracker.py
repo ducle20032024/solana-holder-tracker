@@ -667,7 +667,8 @@ def test_incomplete_warning_in_export(cfg):
     assert wallet(1) in txt
     assert "độ tin cậy thấp" in txt.lower() or "ĐỘ TIN CẬY THẤP" in txt
     # không được xuất như một dòng top ranked cho ví a
-    gom = txt.split("[TOP VÍ GOM MẠNH")[1].split("[TOP VÍ XẢ")[0]
+    # r15: hai snapshot cùng giờ (cách 0 giây) nên tiêu đề dùng chữ tăng/giảm số dư
+    gom = txt.split("[VÍ TĂNG SỐ DƯ NHIỀU NHẤT")[1].split("[VÍ GIẢM SỐ DƯ NHIỀU NHẤT")[0]
     assert wallet(1) not in gom
 
 
@@ -994,7 +995,7 @@ def test_export_shows_gap_readable_times_and_short_gap_warning(cfg):
     assert "2026-01-01 09:00:00 (UTC+07:00)" in txt and "09-00-00+0700" not in txt
     assert "rất ngắn" not in txt
     short_cur = snap_at({a: 300, b: 100}, "2026-01-01T02:00:20+00:00")
-    assert "rất ngắn" in ht.render_export([_result(short_cur, prev, cfg)], "stamp")
+    assert "Hai lần quét chỉ cách" in ht.render_export([_result(short_cur, prev, cfg)], "stamp")
 
 
 def test_summary_totals_cover_all_changes_not_just_top_n(cfg):
@@ -1051,7 +1052,8 @@ def test_suspect_pool_separated_from_rankings_and_rendered_in_own_section(cfg):
     assert [r["wallet"] for r in res["top_accumulating"]] == [a]
     assert [r["wallet"] for r in res["suspects"]] == [pool] and res["suspect_count"] == 1
     txt = ht.render_export([_result(cur, prev, cfg)], "s")
-    gom = txt.split("[TOP VÍ GOM MẠNH")[1].split("[TOP VÍ XẢ")[0]
+    # r15: hai snapshot cùng giờ (cách 0 giây) nên tiêu đề dùng chữ tăng/giảm số dư
+    gom = txt.split("[VÍ TĂNG SỐ DƯ NHIỀU NHẤT")[1].split("[VÍ GIẢM SỐ DƯ NHIỀU NHẤT")[0]
     assert pool not in gom and a in gom
     assert "NGHI POOL/CEX/PDA" in txt and pool in txt.split("NGHI POOL/CEX/PDA")[1]
 

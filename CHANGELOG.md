@@ -2,6 +2,18 @@
 
 ## 1.4.3
 
+### Vòng 15
+- Danh sách ví thay đổi giữa hai lần quét gần nhất: khi cặp đó cách < CHAIN_MIN_GAP_HOURS (2 giờ), dù có short_pair hay không,
+  console, Telegram, tiêu đề và động từ mục TOP VÍ trong báo cáo dùng nhãn "Số dư tăng/giảm (X phút, chưa đủ 2 giờ để gọi là gom/xả)"
+  và "Tăng"/"Giảm" như vòng 14. Cặp cách >= 2 giờ giữ "Gom"/"Xả"; không biết khoảng cách thì như vòng 14.
+- Cảnh báo hai lần quét cách nhau < 10 phút (báo cáo và console): "⚠️ Hai lần quét chỉ cách X phút: thay đổi số dư trong khoảng này
+  chưa đủ để kết luận gom hay xả; gom/xả xem ở mục GOM HAY XẢ." thay cho "...cách nhau rất ngắn nên gần như không có biến động thật...".
+- Dòng bundle trên console khi short_pair: "bundle 1.9%: chưa xét biến động số dư (...)" (bỏ ngoặc ngoài, hết ngoặc lồng).
+- Dòng ví trong báo cáo: thay đổi khác 0 nhưng làm tròn 2 chữ số thành 0.00 thì hiện thêm chữ số thập phân
+  (ví dụ baton F5NrBg: "Tăng: +0.000003 baton | Trước: 0.000112 -> Nay: 0.000115"). Không bỏ ví, không đổi thứ tự.
+- Tiêu đề chung "DANH SÁCH VÍ GOM/XẢ" giữ nguyên.
+- Chỉ đổi chữ và cách hiển thị số; mức Đỏ/Vàng/Xanh, gom/xả và tiềm năng không đổi.
+
 ### Vòng 14
 - Quét lại sát nhau (short_pair): console và Telegram đổi "Gom:"/"Xả:" thành "Số dư tăng (X phút, chưa đủ 2 giờ để gọi là gom):"/
   "Số dư giảm (X phút, chưa đủ 2 giờ để gọi là xả):"; dòng bundle trên console dùng cùng cách nói như báo cáo
