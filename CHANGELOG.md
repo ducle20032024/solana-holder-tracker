@@ -13,6 +13,12 @@
   - Giữ đuôi "; 1/1 ví tạo token không còn giữ". Áp dụng ở console, export và Telegram.
 - Chỉ đổi chữ; mức Đỏ/Vàng/Xanh, gom/xả, tiềm năng, ngưỡng không đổi.
 
+#### Vòng 22 (bổ sung)
+- Dòng console khi short_pair, bundle là "chưa rõ" và phần biến động là
+  "chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so)": "bundle chưa rõ: chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so)"
+  thành "bundle chưa rõ: chưa có cặp lần quét ĐỦ dữ liệu để so" (bỏ "chưa rõ" lặp, giữ dấu ":"). Các biến động
+  short_pair khác giữ nguyên. Chỉ đổi chữ; mức Đỏ/Vàng/Xanh, gom/xả, tiềm năng, ngưỡng không đổi.
+
 ### Vòng 21
 - Khi thiếu dữ liệu nguồn tiền / bundle (data_ok=False, ví dụ mẫu Jimothy 23/12 22:58: GMGN bị chặn HTTP 429,
   Helius dự phòng không dò được nguồn nạp), báo cáo ghi như thể đã xét và không thấy dev/bundle/nhóm.

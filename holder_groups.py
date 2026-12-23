@@ -2049,7 +2049,11 @@ def console_lines(g):
     _bmiss = _miss and not g["bundle_count"] and not g["bundle_pct"]   # r21: bundle khác 0 thì giữ số
     if _bmiss:
         if _fa.get("short_pair"):
-            bundle = f"bundle chưa rõ: {mv}"   # r15: mv đã có ngoặc -> dấu ":"
+            if mv == MSG_MOVE_NO_PAIR:
+                # r22 bổ sung: bỏ "chưa rõ" lặp, vẫn giữ dấu ":" của short_pair
+                bundle = "bundle chưa rõ: chưa có cặp lần quét ĐỦ dữ liệu để so"
+            else:
+                bundle = f"bundle chưa rõ: {mv}"   # r15: mv đã có ngoặc -> dấu ":"
         elif mv == MSG_MOVE_NO_PAIR:
             # r22: bỏ "chưa rõ" lặp, không lồng ngoặc
             bundle = "bundle chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so)"
