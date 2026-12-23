@@ -210,3 +210,5 @@ There is no separate public roadmap file. Sensible next steps, with no promise o
 ## License
 
 [MIT](LICENSE). Copyright (c) 2026 ducle20032024. Use at your own risk. Memecoins are extremely risky and you can lose everything.
+
+v1.4.3: the GMGN holder list used for labels is saved to `holder_data/<token>/gmgn_holders_latest.json` (label fields only, git-ignored).

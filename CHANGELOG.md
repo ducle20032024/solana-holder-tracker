@@ -106,3 +106,9 @@ Fixes found after a real run (a large token's scan was thrown away, and one repo
 ## 1.4.0
 
 Who really holds the coin: real-holder view, same-owner groups, group track record, dev/bundle split and a red/yellow/green line.
+
+### v1.4.3 vòng 3
+- Thứ tự tra lịch sử GMGN: nhóm đang gom → các nhóm khác → ví đứng riêng đang gom (theo % cầm) → phần còn lại. TRACK_MAX_LOOKUPS vẫn 12.
+- Mục tiềm năng luôn liệt kê mọi nhóm đang gom trước; ví đứng riêng đang gom tối đa 10 dòng rồi tóm tắt phần còn lại.
+- Tiềm năng thêm hành vi trên chính coin này từ các lần quét đã lưu: thời gian giữ (từ start_holding_at, hoặc "ít nhất" từ lần quét đầu tiên còn giữ) và % giảm so với đỉnh; nhận xét chỉ khi rõ ("giữ lâu, chưa bán", "đã bán bớt X% từ đỉnh"). Thiếu lịch sử lời/lỗ vẫn ghi "chưa đủ dữ liệu".
+- Lưu danh sách holder GMGN đã dùng để gắn nhãn vào holder_data/<token>/gmgn_holders_latest.json (chỉ các trường cần); nếu lần quét sau GMGN không trả danh sách thì dùng danh sách đã lưu và ghi rõ. holder_data/ đã nằm trong .gitignore.

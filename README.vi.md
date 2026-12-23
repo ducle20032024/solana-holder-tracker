@@ -254,3 +254,5 @@ Kho này chưa có file lộ trình riêng. Các bước hợp lý tiếp theo, 
 ## Giấy phép
 
 [MIT](LICENSE). Copyright (c) 2026 ducle20032024. Bạn tự chịu rủi ro khi sử dụng. Memecoin rủi ro rất cao, có thể mất toàn bộ số tiền.
+
+v1.4.3: danh sách holder GMGN dùng để gắn nhãn được lưu ở `holder_data/<token>/gmgn_holders_latest.json` (chỉ các trường cần cho nhãn, không đưa lên git).
