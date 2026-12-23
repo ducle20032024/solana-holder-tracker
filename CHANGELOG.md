@@ -2,6 +2,16 @@
 
 ## 1.4.3
 
+### Vòng 13
+- Kết luận xanh: "không thấy nhóm lớn cùng chủ" đổi thành "không thấy nhóm cùng chủ cầm từ 8% tổng cung trở lên"
+  (ngưỡng lấy từ VERDICT_YELLOW_GROUP_PCT), vì báo cáo vẫn liệt kê các nhóm cùng chủ nhỏ hơn.
+- Quét lại sát nhau: khối "AI THẬT SỰ ĐANG CẦM COIN" không còn ghi "gần như đứng yên (... ) [khoảng ngắn giữa hai lần quét sát nhau]";
+  ghi "chưa xét biến động số dư (hai lần quét chỉ cách X phút, chưa đủ 2 giờ để kết luận gom hay xả; số dư đổi +0.00% qua 2 lần quét)".
+- Tiềm năng: "đã giảm X% so với đỉnh trong N lần quét đã lưu" đổi thành "... trong N ảnh chụp ĐỦ dữ liệu đã lưu (kể cả các lần quét sát nhau)".
+- Kết luận vàng vì số dư ví thường giảm ròng: khi có số cả cửa sổ, ghi "số dư ví thường giảm ròng theo cả cửa sổ"
+  (khoảng mới nhất có thể tăng nhẹ). Không có số cả cửa sổ thì giữ câu cũ.
+- Chỉ đổi chữ; mức Đỏ/Vàng/Xanh, số liệu gom/xả và tiềm năng không đổi.
+
 ### Vòng 12
 - Quét lại quá sát lần trước: khi có từ 2 lần quét ĐỦ nhưng chưa có cặp cách nhau ít nhất CHAIN_MIN_GAP_HOURS (2 giờ),
   phần gom/xả và tiềm năng nhóm đang gom nay dùng nhãn GMGN như lần quét đầu, thay vì so số dư của hai lần quét sát nhau

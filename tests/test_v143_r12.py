@@ -64,7 +64,8 @@ def test_rescan_13_minutes_uses_gmgn_labels_like_first_scan(cfg):
     assert "không thấy nhóm đang gom nên chưa đánh giá" not in t2
     assert "Có từ 2 lần quét ĐỦ dữ liệu: so sánh số dư" not in t2
     assert "(theo so sánh số dư)" not in t2
-    assert "[khoảng ngắn giữa hai lần quét sát nhau]" in t2
+    assert "chưa xét biến động số dư (hai lần quét chỉ cách 13 phút" in t2   # r13
+    assert "gần như đứng yên" not in t2 and "[khoảng ngắn giữa hai lần quét sát nhau]" not in t2
     assert "Gom hay xả (số liệu GMGN, lần quét trước chỉ cách 13 phút)" in t2
     # mức kết luận không đổi so với lần quét đầu
     assert again["verdict"]["level"] == first["verdict"]["level"]
@@ -115,4 +116,6 @@ def test_move_str_says_whole_chain_when_latest_opposite():
     assert hg._move_str(m) == "đang gom (tính qua cả chuỗi: +4.06% qua 4 lần quét, khoảng mới nhất -0.18%)"
     m2 = {"series_pct": [1.0, 2.0], "net_pct": 1.0, "last_pct": 1.0, "status": "gom"}
     assert hg._move_str(m2) == "đang gom (+1.00% qua 2 lần quét, khoảng mới nhất +1.00%)"
-    assert hg._move_str(m2, True).endswith("[khoảng ngắn giữa hai lần quét sát nhau]")
+    assert hg._move_str(m2, True, 13 * 60) == (
+        "chưa xét biến động số dư (hai lần quét chỉ cách 13 phút, chưa đủ 2 giờ để kết luận gom hay xả; "
+        "số dư đổi +1.00% qua 2 lần quét)")   # r13

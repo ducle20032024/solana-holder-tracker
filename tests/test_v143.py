@@ -287,7 +287,7 @@ def test_verdict_states_both_layers_with_dated_windows(cfg):
     v = g["verdict"]
     assert v["level"] == base["level"] == "vang"
     line = v["line"]
-    assert "số dư ví thường đang giảm ròng" in line
+    assert "số dư ví thường giảm ròng theo cả cửa sổ" in line   # r13
     assert "1 nhóm cùng chủ đang gom (cầm 5.04%)" in line
     assert "hạng 1–50 tăng 18.14% -> 47.55% qua 4 lần quét" in line and "48 ví gom dần" in line
     assert "cả cửa sổ 07/12 16:34 -> 23/12 08:02: -11.89%" in line

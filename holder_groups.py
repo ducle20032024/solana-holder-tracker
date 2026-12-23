@@ -778,7 +778,11 @@ def verdict(g, cfg, dist_warning=False, net_pct=None):
     # v1.4.1: ví độc lập tăng nhưng số dư ví thường giảm ròng (cùng quy tắc với nhận định xu hướng) -> không nói "đang gom".
     if (not red and not yellow and net_pct is not None and net_pct < -abs(getattr(cfg, "verdict_net_tol", 0.0) or 0.0)
             and (g.get("independent_move") or {}).get("status") == "gom"):
-        yellow.append("không thấy cờ đỏ, nhưng số dư ví thường đang giảm ròng"
+        # r13: khi có số cả cửa sổ, nói rõ "giảm ròng" là theo cả cửa sổ (khoảng mới nhất có thể tăng nhẹ).
+        _tc = g.get("trend_ctx") or {}
+        _win = bool(layers_text(g)) and ((_tc.get("window") or {}).get("net_pct") is not None)
+        yellow.append("không thấy cờ đỏ, nhưng số dư ví thường giảm ròng theo cả cửa sổ" if _win
+                      else "không thấy cờ đỏ, nhưng số dư ví thường đang giảm ròng"
                       + ("" if layers_text(g) else f" ({net_pct:+.2f}% supply)"))
         # v1.4.3: khi có số theo cửa sổ, layers_text ghi số cả cửa sổ và khoảng mới nhất kèm ngày ngay sau.
     if red:
@@ -791,7 +795,8 @@ def verdict(g, cfg, dist_warning=False, net_pct=None):
         if indep.get("status") == "gom":
             reason = f"ví độc lập đang gom; dev {dev:.1f}%, bundle {bun:.1f}%"
         else:
-            reason = f"không thấy nhóm lớn cùng chủ; top 10 ví thật cầm {t10:.1f}%, dev {dev:.1f}%, bundle {bun:.1f}%"
+            reason = (f"không thấy nhóm cùng chủ cầm từ {cfg.verdict_yellow_group_pct:g}% tổng cung trở lên; "
+                      f"top 10 ví thật cầm {t10:.1f}%, dev {dev:.1f}%, bundle {bun:.1f}%")
     if level != "xanh":
         reason = reason[0].upper() + reason[1:]
     layers = layers_text(g)
@@ -1383,7 +1388,8 @@ def behavior_notes(b, gmgn_sold_pct=None):
             notes.append(f"giữ {_dur(b['held_s'])} (theo GMGN)")
     sp = b.get("sold_from_peak_pct")
     if sp is not None and b.get("scans", 0) >= 2:
-        notes.append(f"đã giảm {sp:.1f}% so với đỉnh trong {b['scans']} lần quét đã lưu")
+        notes.append(f"đã giảm {sp:.1f}% so với đỉnh trong {b['scans']} ảnh chụp ĐỦ dữ liệu đã lưu "
+                     f"(kể cả các lần quét sát nhau)")
     # nhận xét hành vi chỉ khi rõ ràng; không suy ra lịch sử lời/lỗ
     if sp is not None and b.get("scans", 0) >= 2 and sp >= SOLD_FROM_PEAK_MIN:
         notes.append(f"hành vi: đã bán bớt {sp:.1f}% từ đỉnh")
@@ -1807,7 +1813,7 @@ def summary3_lines(g):
 # ============================================================
 # Xuất báo cáo
 # ============================================================
-def _move_str(m, short_pair=False):
+def _move_str(m, short_pair=False, short_secs=None, short_gap=2.0):
     if not m or m.get("status") is None:
         return "chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so)"
     n = len(m["series_pct"])
@@ -1815,9 +1821,12 @@ def _move_str(m, short_pair=False):
     whole = f"{m['net_pct']:+.2f}% qua {n} lần quét"
     if n >= 3 and ((m["status"] == "gom" and m["last_pct"] < 0) or (m["status"] == "xa" and m["last_pct"] > 0)):
         whole = "tính qua cả chuỗi: " + whole
-    s = f"{MOVE_TEXT[m['status']]} ({whole}, khoảng mới nhất {m['last_pct']:+.2f}%)"
     if short_pair:
-        s += " [khoảng ngắn giữa hai lần quét sát nhau]"
+        # r13: hai lần quét sát nhau -> không ghi "gần như đứng yên"/"đang gom"/"đang xả" như kết luận theo số dư.
+        when = f"hai lần quét chỉ cách {ht.format_gap(short_secs)}" if short_secs is not None else "hai lần quét quá sát nhau"
+        return (f"chưa xét biến động số dư ({when}, chưa đủ {short_gap:g} giờ để kết luận gom hay xả; "
+                f"số dư đổi {m['net_pct']:+.2f}% qua {n} lần quét)")
+    s = f"{MOVE_TEXT[m['status']]} ({whole}, khoảng mới nhất {m['last_pct']:+.2f}%)"
     return s
 
 
@@ -1826,7 +1835,12 @@ def group_lines(g, symbol="", max_groups=6):
     if not g:
         return []
     v = g.get("verdict") or {}
-    sp = bool((g.get("flow_analysis") or {}).get("short_pair"))   # r12
+    _fa = g.get("flow_analysis") or {}
+    sp = bool(_fa.get("short_pair"))   # r12
+    _sp_secs, _sp_gap = _fa.get("short_pair_seconds"), _fa.get("short_pair_gap_hours", 2.0)
+
+    def ms(m):
+        return _move_str(m, sp, _sp_secs, _sp_gap)
     lines = ["  [AI THẬT SỰ ĐANG CẦM COIN - chỉ để tham khảo, không phải tín hiệu mua]:"]
     if v:
         lines.append(f"  - KẾT LUẬN: {v['line_ref']}")
@@ -1838,12 +1852,12 @@ def group_lines(g, symbol="", max_groups=6):
                  f"top {g['top_k']} ví thật cầm {ht.fmt_pct(g['topk_real_pct'])}")
     exited = f"; {g['creator_exited']}/{g['creator_count']} ví tạo token không còn giữ" if g.get("creator_exited") else ""
     lines.append(f"  - Dev (ví tạo token, ví được dev nạp SOL, ví dev-tracer): {g['dev_count']} ví, "
-                 f"cầm {ht.fmt_pct(g['dev_pct'])}, {_move_str(g['dev_move'], sp)}{exited}")
+                 f"cầm {ht.fmt_pct(g['dev_pct'])}, {ms(g['dev_move'])}{exited}")
     lines.append(f"  - Bundle/sniper (vào trong {g['bundle_first_seconds']:g} giây đầu VÀ còn cầm "
                  f">= {g['bundle_min_hold_pct']:g}% supply): {g['bundle_count']} ví, cầm {ht.fmt_pct(g['bundle_pct'])}, "
-                 f"{_move_str(g['bundle_move'], sp)}")
+                 f"{ms(g['bundle_move'])}")
     lines.append(f"  - Dev + bundle cộng lại: {g['devbundle_count']} ví, cầm {ht.fmt_pct(g['devbundle_pct'])}, "
-                 f"{_move_str(g['devbundle_move'], sp)}")
+                 f"{ms(g['devbundle_move'])}")
     if g.get("gmgn_stop"):
         lines.append(f"  - GMGN dừng sớm: {g['gmgn_stop']}. Phần nguồn tiền / lịch sử có thể thiếu.")
     if not g["data_ok"]:
@@ -1856,7 +1870,7 @@ def group_lines(g, symbol="", max_groups=6):
         tr = gr["track"]
         ind = " [nhóm gộp gián tiếp: các ví nối nhau qua nhiều liên kết, độ tin cậy thấp hơn]" if gr.get("indirect") else ""
         lines.append(f"  - {KIND_TEXT[gr['kind']].capitalize()}: {len(gr['members'])} ví "
-                     f"({gr['holding']} ví còn giữ), cầm {ht.fmt_pct(gr['pct'])}, {_move_str(gr['move'], sp)}{ind}")
+                     f"({gr['holding']} ví còn giữ), cầm {ht.fmt_pct(gr['pct'])}, {ms(gr['move'])}{ind}")
         if gr["reasons"]:
             lines.append(f"    Vì sao gộp: {'; '.join(gr['reasons'][:3])}")
         ds = tr.get("display_status", tr["status"])

@@ -284,9 +284,10 @@ def test_process_token_end_to_end_green_gom_becomes_yellow_when_ordinary_net_dec
     assert ht.ordinary_net_pct(r, r["trend"]) < 0
     assert r["groups"]["independent_move"]["status"] == "gom"
     v = r["groups"]["verdict"]
-    assert v["level"] == "vang" and "số dư ví thường đang giảm ròng" in v["line"] and "🟢" not in v["line"]
+    # r13: có số cả cửa sổ -> "giảm ròng theo cả cửa sổ"
+    assert v["level"] == "vang" and "số dư ví thường giảm ròng theo cả cửa sổ" in v["line"] and "🟢" not in v["line"]
     txt = ht.export_wallets_to_file([r], c, datetime(2026, 1, 1, 6, 0, 5)).read_text(encoding="utf-8")
-    assert "KẾT LUẬN NHANH: 🟡 Vàng: Không thấy cờ đỏ, nhưng số dư ví thường đang giảm ròng" in txt
+    assert "KẾT LUẬN NHANH: 🟡 Vàng: Không thấy cờ đỏ, nhưng số dư ví thường giảm ròng theo cả cửa sổ" in txt
 
 
 
