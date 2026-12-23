@@ -13,6 +13,7 @@ from test_groups import Getter, fw, gm_row, snap
 
 CREATOR = fw(90)
 MISS = "chưa rõ (nguồn tiền / bundle chưa đủ dữ liệu)"
+MISS2 = "chưa rõ (nguồn tiền / bundle chưa đủ dữ liệu; chưa có cặp lần quét ĐỦ dữ liệu để so)"  # r22
 
 
 @pytest.fixture
@@ -49,11 +50,11 @@ def test_missing_funding_data_uses_unknown_wording(cfg):
     g = run(cfg, Getter(fail=True))
     assert g["data_ok"] is False
     con, rep = texts(g)
-    assert "| dev chưa rõ | bundle chưa rõ (chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so)) | nhóm cùng chủ chưa rõ" in con
+    assert "| dev chưa rõ | bundle chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so) | nhóm cùng chủ chưa rõ" in con  # r22
     assert "dev 0.0%" not in con and "bundle 0.0%" not in con and "0 nhóm cùng chủ" not in con
-    assert f"  - Dev (ví tạo token, ví được dev nạp SOL, ví dev-tracer): {MISS}, " in rep
-    assert f"supply): {MISS}, " in rep
-    assert f"  - Dev + bundle cộng lại: {MISS}, " in rep
+    assert f"  - Dev (ví tạo token, ví được dev nạp SOL, ví dev-tracer): {MISS2}" in rep  # r22 gộp ngoặc
+    assert f"supply): {MISS2}" in rep
+    assert f"  - Dev + bundle cộng lại: {MISS2}" in rep
     assert "0 ví, cầm 0.00%" not in rep
     assert "  - Chưa xét được nhóm ví cùng chủ trong top ví thật (nguồn tiền / bundle chưa đủ dữ liệu)." in rep
     assert "Không thấy nhóm ví cùng chủ" not in rep
@@ -66,7 +67,7 @@ def test_missing_funding_keeps_creator_exited_suffix(cfg):
     g = run(cfg, Getter(fail=True))
     g["creator_exited"], g["creator_count"] = 1, 1
     rep = "\n".join(hg.group_lines(g, "VIDU"))
-    assert f"  - Dev (ví tạo token, ví được dev nạp SOL, ví dev-tracer): {MISS}, " in rep
+    assert f"  - Dev (ví tạo token, ví được dev nạp SOL, ví dev-tracer): {MISS2}" in rep
     assert "; 1/1 ví tạo token không còn giữ" in rep
 
 
@@ -125,4 +126,4 @@ def test_saved_gmgn_list_with_found_group_keeps_found_numbers(cfg):
     assert "Ví chưa rõ nhóm" not in rep
     assert "bundle chưa rõ" not in con
     assert "supply): " + str(g["bundle_count"]) + " ví" in rep
-    assert "  - Dev (ví tạo token, ví được dev nạp SOL, ví dev-tracer): " + MISS in rep
+    assert "  - Dev (ví tạo token, ví được dev nạp SOL, ví dev-tracer): " + MISS2 in rep

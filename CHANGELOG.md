@@ -2,6 +2,17 @@
 
 ## 1.4.3
 
+### Vòng 22
+- Khi thiếu dữ liệu nguồn tiền / bundle (điều kiện vòng 21 giữ nguyên), bỏ chữ "chưa rõ" lặp và ngoặc lồng:
+  - Dòng console "bundle chưa rõ (chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so))" thành
+    "bundle chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so)". Trường hợp short_pair giữ dạng dấu ":" như vòng 15.
+  - Ba dòng chi tiết Dev, Bundle/sniper, Dev + bundle cộng lại: "chưa rõ (nguồn tiền / bundle chưa đủ dữ liệu),
+    chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so)" thành
+    "chưa rõ (nguồn tiền / bundle chưa đủ dữ liệu; chưa có cặp lần quét ĐỦ dữ liệu để so)". Nếu phần biến động số dư
+    không phải "chưa rõ (...)" (đang gom/xả, chưa xét biến động số dư...) thì giữ nguyên phần biến động, không gộp.
+  - Giữ đuôi "; 1/1 ví tạo token không còn giữ". Áp dụng ở console, export và Telegram.
+- Chỉ đổi chữ; mức Đỏ/Vàng/Xanh, gom/xả, tiềm năng, ngưỡng không đổi.
+
 ### Vòng 21
 - Khi thiếu dữ liệu nguồn tiền / bundle (data_ok=False, ví dụ mẫu Jimothy 23/12 22:58: GMGN bị chặn HTTP 429,
   Helius dự phòng không dò được nguồn nạp), báo cáo ghi như thể đã xét và không thấy dev/bundle/nhóm.

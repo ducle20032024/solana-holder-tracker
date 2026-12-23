@@ -1556,6 +1556,18 @@ def _potential(ent, stats, local, dev_wallets, cfg, now_ts):
 SOLO_NAME = "Ví độc lập"
 SOLO_NAME_UNKNOWN = "Ví chưa rõ nhóm"
 MSG_DATA_MISSING = "chưa rõ (nguồn tiền / bundle chưa đủ dữ liệu)"
+# r22: phần biến động số dư khi chưa có cặp lần quét ĐỦ; gộp vào một ngoặc với MSG_DATA_MISSING.
+MSG_MOVE_NO_PAIR = "chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so)"
+MSG_DATA_MISSING_NO_PAIR = "chưa rõ (nguồn tiền / bundle chưa đủ dữ liệu; chưa có cặp lần quét ĐỦ dữ liệu để so)"
+
+
+def _missing_with_move(missing_txt, move_txt):
+    """r22: dòng Dev / Bundle / Dev + bundle. Khi phần số là 'chưa rõ (nguồn tiền / bundle chưa đủ dữ liệu)'
+    và phần biến động là 'chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so)' thì gộp thành một ngoặc.
+    Biến động khác (đang gom/xả, chưa xét biến động số dư...) thì giữ nguyên như cũ. Chỉ đổi chữ."""
+    if missing_txt == MSG_DATA_MISSING and move_txt == MSG_MOVE_NO_PAIR:
+        return MSG_DATA_MISSING_NO_PAIR
+    return f"{missing_txt}, {move_txt}"
 
 
 def analyze_flow(g, cfg, cur, flow, n_rows, indep, snaps, stats_lookup, local, dev_wallets, solo_kind=None,
@@ -1982,13 +1994,11 @@ def group_lines(g, symbol="", max_groups=6):
     _dev = MSG_DATA_MISSING if _miss and not g["dev_count"] and not g["dev_pct"] else f"{g['dev_count']} ví, cầm {ht.fmt_pct(g['dev_pct'])}"
     _bun = MSG_DATA_MISSING if _miss and not g["bundle_count"] and not g["bundle_pct"] else f"{g['bundle_count']} ví, cầm {ht.fmt_pct(g['bundle_pct'])}"
     _db = MSG_DATA_MISSING if _miss and not g["devbundle_count"] and not g["devbundle_pct"] else f"{g['devbundle_count']} ví, cầm {ht.fmt_pct(g['devbundle_pct'])}"
-    lines.append(f"  - Dev (ví tạo token, ví được dev nạp SOL, ví dev-tracer): {_dev}, "
-                 f"{ms(g['dev_move'])}{exited}")
+    lines.append(f"  - Dev (ví tạo token, ví được dev nạp SOL, ví dev-tracer): "
+                 f"{_missing_with_move(_dev, ms(g['dev_move']))}{exited}")
     lines.append(f"  - Bundle/sniper (vào trong {g['bundle_first_seconds']:g} giây đầu VÀ còn cầm "
-                 f">= {g['bundle_min_hold_pct']:g}% supply): {_bun}, "
-                 f"{ms(g['bundle_move'])}")
-    lines.append(f"  - Dev + bundle cộng lại: {_db}, "
-                 f"{ms(g['devbundle_move'])}")
+                 f">= {g['bundle_min_hold_pct']:g}% supply): {_missing_with_move(_bun, ms(g['bundle_move']))}")
+    lines.append(f"  - Dev + bundle cộng lại: {_missing_with_move(_db, ms(g['devbundle_move']))}")
     if g.get("gmgn_stop"):
         lines.append(f"  - GMGN dừng sớm: {g['gmgn_stop']}. Phần nguồn tiền / lịch sử có thể thiếu.")
     if not g["data_ok"]:
@@ -2038,7 +2048,13 @@ def console_lines(g):
     _miss = not g["data_ok"]   # r21
     _bmiss = _miss and not g["bundle_count"] and not g["bundle_pct"]   # r21: bundle khác 0 thì giữ số
     if _bmiss:
-        bundle = f"bundle chưa rõ ({mv})" if not _fa.get("short_pair") else f"bundle chưa rõ: {mv}"
+        if _fa.get("short_pair"):
+            bundle = f"bundle chưa rõ: {mv}"   # r15: mv đã có ngoặc -> dấu ":"
+        elif mv == MSG_MOVE_NO_PAIR:
+            # r22: bỏ "chưa rõ" lặp, không lồng ngoặc
+            bundle = "bundle chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so)"
+        else:
+            bundle = f"bundle chưa rõ ({mv})"
     elif _fa.get("short_pair"):
         # r15: mv đã có ngoặc -> dùng dấu ":" để không bị ngoặc lồng
         bundle = f"bundle {g['bundle_pct']:.1f}%: {mv}"
