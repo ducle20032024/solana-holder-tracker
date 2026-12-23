@@ -2,6 +2,17 @@
 
 ## 1.4.3
 
+### Vòng 14
+- Quét lại sát nhau (short_pair): console và Telegram đổi "Gom:"/"Xả:" thành "Số dư tăng (X phút, chưa đủ 2 giờ để gọi là gom):"/
+  "Số dư giảm (X phút, chưa đủ 2 giờ để gọi là xả):"; dòng bundle trên console dùng cùng cách nói như báo cáo
+  "chưa xét biến động số dư (hai lần quét chỉ cách X phút, chưa đủ 2 giờ để kết luận gom hay xả; ...)".
+- Quét lại sát nhau: trong file báo cáo, "[TOP VÍ GOM MẠNH (ACCUMULATING)]"/"[TOP VÍ XẢ MẠNH (DISTRIBUTING)]" đổi thành
+  "[VÍ TĂNG SỐ DƯ NHIỀU NHẤT trong X phút - chưa đủ 2 giờ để gọi là gom]"/"[VÍ GIẢM SỐ DƯ NHIỀU NHẤT trong X phút - chưa đủ 2 giờ để gọi là xả]",
+  và "Gom thêm"/"Xả bớt" đổi thành "Tăng"/"Giảm".
+- Khi đã có cặp cách nhau >= 2 giờ: giữ nguyên chữ cũ.
+- Câu xu hướng: "hiện có N." đổi thành "hiện có N ảnh chụp trong chuỗi cách nhau ít nhất 2 giờ (các lần quét sát nhau không tính)."
+- Chỉ đổi chữ; mức Đỏ/Vàng/Xanh, gom/xả và tiềm năng không đổi.
+
 ### Vòng 13
 - Kết luận xanh: "không thấy nhóm lớn cùng chủ" đổi thành "không thấy nhóm cùng chủ cầm từ 8% tổng cung trở lên"
   (ngưỡng lấy từ VERDICT_YELLOW_GROUP_PCT), vì báo cáo vẫn liệt kê các nhóm cùng chủ nhỏ hơn.

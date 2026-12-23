@@ -1524,7 +1524,8 @@ def analyze_trend(entries, exclusions, cfg=None):
     span = format_gap(window["seconds"])
     if not out["enough"]:
         concl.append(f"Chưa đủ lần quét để xét gom dần: cần ít nhất 3 ảnh chụp ĐỦ dữ liệu, cách nhau ít nhất "
-                     f"{cfg.chain_min_gap_hours:g} giờ (2 khoảng); hiện có {len(chain)}. Chưa kết luận.")
+                     f"{cfg.chain_min_gap_hours:g} giờ (2 khoảng); hiện có {len(chain)} ảnh chụp trong chuỗi cách nhau "
+                     f"ít nhất {cfg.chain_min_gap_hours:g} giờ (các lần quét sát nhau không tính). Chưa kết luận.")
     if out["dist_warning"]:
         concl.append(MSG_DIST_WARN)
     elif out["dist_status"]:
@@ -2095,6 +2096,27 @@ def _any_incomplete(results):
     return any(not r.get("cur_complete") or not r.get("prev_complete") for r in results)
 
 
+def short_pair_of(item):
+    """v1.4.3 r14: (số giây giữa hai lần quét ĐỦ gần nhất, số giờ tối thiểu) nếu kết quả rơi vào short_pair
+    (có >= 2 ảnh chụp ĐỦ nhưng không có cặp cách >= CHAIN_MIN_GAP_HOURS); ngược lại None. Chỉ dùng để đổi chữ."""
+    fa = ((item or {}).get("groups") or {}).get("flow_analysis") or {}
+    if not fa.get("short_pair"):
+        return None
+    return fa.get("short_pair_seconds"), fa.get("short_pair_gap_hours", 2.0)
+
+
+def _short_pair_when(secs):
+    return f"trong {format_gap(secs)}" if secs is not None else "giữa hai lần quét sát nhau"
+
+
+def short_pair_move_labels(sp):
+    """v1.4.3 r14: nhãn console/Telegram thay cho "Gom"/"Xả" khi short_pair. sp = short_pair_of(item)."""
+    secs, gap = sp
+    when = format_gap(secs) if secs is not None else "hai lần quét sát nhau"
+    return (f"Số dư tăng ({when}, chưa đủ {gap:g} giờ để gọi là gom)",
+            f"Số dư giảm ({when}, chưa đủ {gap:g} giờ để gọi là xả)")
+
+
 def render_export(results, stamp):
     lines = [
         "====================================================",
@@ -2135,21 +2157,30 @@ def render_export(results, stamp):
             *hg_report(item.get("groups"), symbol),
             *hi_report(item.get("insights")),
             *trend_lines(item, symbol),
-            "  [TOP VÍ GOM MẠNH (ACCUMULATING)]:",
         ]
+        sp = short_pair_of(item)   # r14: quét lại sát nhau -> không gọi thay đổi số dư là gom/xả
+        if sp:
+            when = _short_pair_when(sp[0])
+            title_up = f"  [VÍ TĂNG SỐ DƯ NHIỀU NHẤT {when} - chưa đủ {sp[1]:g} giờ để gọi là gom]:"
+            title_down = f"  [VÍ GIẢM SỐ DƯ NHIỀU NHẤT {when} - chưa đủ {sp[1]:g} giờ để gọi là xả]:"
+            verb_up, verb_down = "Tăng", "Giảm"
+        else:
+            title_up, title_down = "  [TOP VÍ GOM MẠNH (ACCUMULATING)]:", "  [TOP VÍ XẢ MẠNH (DISTRIBUTING)]:"
+            verb_up, verb_down = "Gom thêm", "Xả bớt"
+        lines.append(title_up)
         if not item.get("cur_complete") or not item.get("prev_complete"):
             lines += ["  (không xếp hạng vì dữ liệu chưa đủ — xem mục KHÔNG RÕ)", ""]
         elif not item["top_accumulating"]:
             lines += ["  (không có)", ""]
         for w in item["top_accumulating"]:
-            lines += _fmt_row_lines(w, symbol, "Gom thêm")
-        lines.append("  [TOP VÍ XẢ MẠNH (DISTRIBUTING)]:")
+            lines += _fmt_row_lines(w, symbol, verb_up)
+        lines.append(title_down)
         if not item.get("cur_complete") or not item.get("prev_complete"):
             lines += ["  (không xếp hạng vì dữ liệu chưa đủ — xem mục KHÔNG RÕ)", ""]
         elif not item["top_distributing"]:
             lines += ["  (không có)", ""]
         for w in item["top_distributing"]:
-            lines += _fmt_row_lines(w, symbol, "Xả bớt")
+            lines += _fmt_row_lines(w, symbol, verb_down)
         if item.get("suspects"):
             lines += [
                 f"  [NGHI POOL/CEX/PDA - {item['suspect_count']} ví, KHÔNG xếp hạng gom/xả] "
@@ -2438,8 +2469,10 @@ def build_console_summary(results, top=3):
                          f"({sm['exit_count']} bán sạch/gần sạch) | chênh lệch ví thường {sm['net_pct']:+.4f}% supply")
             if sm["excluded_changed"]:
                 lines.append(f"   Ví pool/hạ tầng đã loại: {sm['excluded_net_pct']:+.4f}% supply")
-        for title, rows in (("Gom", r.get("top_accumulating", [])[:top]),
-                            ("Xả", r.get("top_distributing", [])[:top])):
+        sp = short_pair_of(r)   # r14
+        labels = short_pair_move_labels(sp) if sp else ("Gom", "Xả")
+        for title, rows in ((labels[0], r.get("top_accumulating", [])[:top]),
+                            (labels[1], r.get("top_distributing", [])[:top])):
             for w in rows:
                 lines.append(f"   {title}: {w['wallet'][:6]}...{w['wallet'][-4:]} "
                              f"{w['pct_supply_diff']:+.4f}% supply")
@@ -2463,7 +2496,9 @@ def build_telegram_text(results):
         if sm:
             lines.append(f"Ví tăng {sm['up_count']} | ví giảm {sm['down_count']} | "
                          f"chênh lệch ví thường {sm['net_pct']:+.4f}% supply")
-        for title, rows in (("Gom", r["top_accumulating"][:5]), ("Xả", r["top_distributing"][:5])):
+        sp = short_pair_of(r)   # r14
+        labels = short_pair_move_labels(sp) if sp else ("Gom", "Xả")
+        for title, rows in ((labels[0], r["top_accumulating"][:5]), (labels[1], r["top_distributing"][:5])):
             for w in rows:
                 note = f" [{'; '.join(w['notes'])}]" if w["notes"] else ""
                 new = " (mới)" if w["status"] == "moi" else ""
