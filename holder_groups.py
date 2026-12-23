@@ -899,11 +899,11 @@ def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, co
         # v1.4.3: GMGN không trả danh sách lần này -> dùng danh sách đã lưu lần trước (nếu có), có ghi rõ.
         saved, saved_scan, saved_at = load_gmgn_holders(token_dir)
         age = (time.time() - float(saved_at)) if isinstance(saved_at, (int, float)) else None
-        if saved and (age is None or age <= GMGN_SAVED_MAX_AGE):
+        if saved and age is not None and age <= GMGN_SAVED_MAX_AGE:
             gm, gm_saved_from = saved, saved_scan
             gm_saved_at = saved_at
         elif saved:
-            gm_saved_too_old = saved_at
+            gm_saved_too_old = saved_at if age is not None else "unknown"
     if gm:
         for w, i in gm.items():
             old = info.get(w) or {}
@@ -1123,7 +1123,10 @@ def flow_label(f):
     res = {"sold_pct": sold * 100 if sold is not None else None,
            "out_ratio": out_ratio, "buy": buy, "sell": sell, "n_buy": nbuy, "tin": tin, "tout": tout}
     code = "chua_ro"
-    if buy is not None and buy == 0 and tin is not None and tin > 0:
+    if sold is not None and sold >= FLOW_SOLD_MIN and ((buy or 0) > 0 or (tin or 0) > 0):
+        # v1.4.3 r6: đã bán >= 10% được xét TRƯỚC các quy tắc nhận chuyển vào, để không che việc đã bán
+        code = "ban_bot"
+    elif buy is not None and buy == 0 and tin is not None and tin > 0:
         code = "nhan_chuyen"
     elif buy is not None and buy > 0 and tin is not None and tin > 0 and tin >= buy:
         # v1.4.3 r4: tự mua ít hơn hoặc bằng lượng nhận chuyển vào -> không coi là tự mua / gom
@@ -1208,6 +1211,8 @@ def flow_detail(lab):
             parts.append(f"đã mua {_fmt_amt(lab['buy'])}{nb}")
         if lab.get("sold_pct") is not None:
             parts.append(f"đã bán {lab['sold_pct']:.1f}%")
+        if code == "ban_bot" and lab.get("tin"):
+            parts.append(f"nhận chuyển vào {_fmt_amt(lab['tin'])}")
         if lab.get("tout"):
             r = lab.get("out_ratio")
             parts.append(f"đã chuyển đi {_fmt_amt(lab['tout'])}"
@@ -1472,6 +1477,9 @@ def flow_lines(g):
         lines.append(f"  - GMGN không trả danh sách holder lần này: dùng danh sách GMGN đã lưu từ lần quét "
                      f"{fa['gmgn_saved_from']} ({n} ví). Nhãn GMGN là theo danh sách đã lưu đó."
                      + _saved_age_text(fa))
+    elif not fa["gmgn_list_ok"] and fa.get("gmgn_saved_too_old") == "unknown":
+        lines.append("  - GMGN không trả danh sách holder lần này; danh sách đã lưu không có ngày lưu "
+                     "nên không rõ tuổi, không dùng: nhãn GMGN đều là chưa rõ.")
     elif not fa["gmgn_list_ok"] and fa.get("gmgn_saved_too_old"):
         lines.append("  - GMGN không trả danh sách holder lần này; danh sách đã lưu ("
                      f"{_stamp_local(fa['gmgn_saved_too_old'])}) cũ hơn 7 ngày nên không dùng: nhãn GMGN đều là chưa rõ.")
@@ -1549,11 +1557,53 @@ def group_potential_sentence(e):
     head = f"    · {e['name']}, cầm {ht.fmt_pct(e['pct'])}: "
     if st == "chua_du":
         return head + "chưa đánh giá được tiềm năng (" + "; ".join(bits) + ")."
+    if st == "trung_tinh":
+        pr = [x for x in ((e.get("per_wallet") or {}).get("profits") or []) if x is not None]
+        win, loss = sum(x for x in pr if x > 0), -sum(x for x in pr if x < 0)
+        if pr and (win or loss):
+            if win > loss:
+                verdict = f"lịch sử nghiêng về lời: +${win:,.0f} so với -${loss:,.0f}"
+            elif loss > win:
+                verdict = f"lịch sử nghiêng về lỗ: -${loss:,.0f} so với +${win:,.0f}"
+            else:
+                verdict = f"lịch sử lẫn lộn, lời và lỗ bằng nhau: +${win:,.0f} so với -${loss:,.0f}"
+            return head + verdict + (" (" + "; ".join(bits[1:]) + ")." if len(bits) > 1 else ".")
     verdict = {"tiem_nang": "có tiềm năng theo lịch sử lời",
                "lo": "không thấy tiềm năng: lịch sử đang lỗ",
                "chuyen_xa": "không thấy tiềm năng: có dấu hiệu chuyên xả",
                "trung_tinh": "chưa rõ tiềm năng: lịch sử lẫn lộn"}[st]
     return head + verdict + " (" + "; ".join(bits[1:]) + ")." if len(bits) > 1 else head + verdict + "."
+
+
+def overall_trend_sentence(g):
+    """Một câu xu hướng chung cho dòng tóm tắt gom/xả, chỉ dùng lại các dữ kiện của câu kết luận hai lớp
+    (layers_text): nhóm/ví lớn đang gom và số dư ví thường cả cửa sổ / khoảng mới nhất. Không thêm nhận định mới."""
+    if not g or g.get("complete_scans", 0) < 2:
+        return ""
+    big = []
+    gs = [x for x in g["groups"] if x["move"]["status"] == "gom"]
+    if gs:
+        big.append(f"{len(gs)} nhóm cùng chủ đang gom")
+    solo = [e for e in (g.get("flow_analysis") or {}).get("accum", []) if e["kind"] == "wallet"]
+    if solo:
+        big.append(f"{len(solo)} ví đứng riêng trong top đang gom")
+    tc = g.get("trend_ctx") or {}
+    w, last = tc.get("window"), tc.get("last")
+    nets = []
+    if w and w.get("net_pct") is not None:
+        nets.append(f"cả cửa sổ {_short_stamp(w['from'])} -> {_short_stamp(w['to'])}: {w['net_pct']:+.2f}%")
+    if last and last.get("net_pct") is not None and (not w or last.get("from") != w.get("from")):
+        nets.append(f"khoảng mới nhất {_short_stamp(last['from'])} -> {_short_stamp(last['to'])}: {last['net_pct']:+.2f}%")
+    if not big and not nets:
+        return ""
+    t = "Xu hướng chung (theo kết luận): "
+    t += ("nhóm/ví lớn đang gom (" + ", ".join(big) + ")") if big else "không thấy nhóm/ví lớn đang gom"
+    if nets:
+        neg = any((x or {}).get("net_pct") is not None and x["net_pct"] < 0 for x in (w, last))
+        t += "; số dư ví thường " + ("giảm ròng" if neg else "không giảm ròng") + " (" + "; ".join(nets) + " supply)"
+        if big and neg:
+            t += "; hai lớp đi ngược nhau"
+    return t + "."
 
 
 def summary3_lines(g):
@@ -1580,6 +1630,9 @@ def summary3_lines(g):
         if cnt:
             parts.append(f"{sum(cnt.values())} {word}: " + ", ".join(f"{v} {k}" for k, v in cnt.items()))
     l2 = f"  - Gom hay xả ({basis}): " + ("; ".join(parts) or "chưa rõ") + "."
+    trend = overall_trend_sentence(g) if fa["has_pair"] else ""
+    if trend:
+        l2 += " " + trend
     if fa["accum"]:
         pc = {}
         for e in fa["accum"]:

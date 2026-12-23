@@ -125,3 +125,9 @@ Who really holds the coin: real-holder view, same-owner groups, group track reco
 
 ### v1.4.3 vòng 5
 - Nhãn lịch sử hiển thị dùng chung một căn cứ ở phần nhóm cũ, tiềm năng và tóm tắt: khi GMGN không có tỷ lệ thắng và trạng thái là "lẫn lộn", xét theo lời/lỗ đã chốt từng ví (mọi ví đều lời và tổng dương -> "có lịch sử lời"). Lưu ở display_status; track["status"] giữ nguyên làm đầu vào kết luận Đỏ/Vàng/Xanh.
+
+### v1.4.3 vòng 6
+- flow_label: đã bán >= 10% xét trước các quy tắc nhận chuyển vào; "chủ yếu nhận chuyển vào" và "nhận chuyển vào, không tự mua" chỉ khi đã bán < 10%. Nhãn "đã bán bớt" kèm lượng nhận chuyển vào nếu có.
+- Danh sách GMGN đã lưu không có ngày lưu: coi như quá cũ, không dùng, ghi rõ.
+- Câu tiềm năng nhóm lẫn lộn: nói bên nào lớn hơn ("lịch sử nghiêng về lời/lỗ: ... so với ...").
+- Dòng tóm tắt gom/xả thêm câu xu hướng chung dùng lại dữ kiện của kết luận.
