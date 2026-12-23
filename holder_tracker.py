@@ -1587,7 +1587,11 @@ def trend_lines(item, symbol):
     if names:
         lines.append(f"  - Chuỗi {len(names)} ảnh chụp: " + " -> ".join(pretty_stamp(n) for n in names))
     w = tr.get("window")
-    if w:
+    if w and len(names) < 2:
+        # r12: chuỗi chỉ có ảnh hiện tại -> không in "cửa sổ X -> X (dưới 1 phút)"
+        lines.append(f"  - Cả cửa sổ: chưa đủ lần quét ĐỦ dữ liệu cách nhau ít nhất {tr['min_gap_hours']:g} giờ "
+                     "để so sánh.")
+    elif w:
         span = format_gap(w["seconds"])
         price = (f"{w['price_pct']:+.2f}%" if w["price_pct"] is not None else MSG_NO_OLD_PRICE)
         if w["price_pct"] is not None and w["price_pct"] <= -_cfg_drop(tr):
@@ -1786,6 +1790,14 @@ def finish_insights(ins, groups):
         ins["final_verdict"] = hi.merge_verdict(base, ins.get("added_red") or [], ins.get("added_yellow") or [])
     except Exception:  # noqa: BLE001
         ins["final_verdict"] = None
+
+
+def title_icon(item):
+    """r12: biểu tượng màu ở dòng tiêu đề TOKEN theo đúng mức kết luận đang in (trước đây luôn 🟢)."""
+    fv = (item.get("insights") or {}).get("final_verdict")
+    v = fv if fv and (fv.get("added_red") or fv.get("added_yellow")) else (item.get("groups") or {}).get("verdict")
+    lvl = (v or {}).get("level") if isinstance(v, dict) else None
+    return {"do": "🔴 ", "vang": "🟡 ", "xanh": "🟢 "}.get(lvl, "")
 
 
 def quick_verdict_lines(item):
@@ -2111,7 +2123,7 @@ def render_export(results, stamp):
         symbol = item["symbol"]
         lines += [
             "----------------------------------------------------",
-            f"🟢 TOKEN: {symbol}   (mint: {item['mint']})",
+            f"{title_icon(item)}TOKEN: {symbol}   (mint: {item['mint']})",
             f"Đối soát giữa: {pretty_stamp(item['time_previous'])} và {pretty_stamp(item['time_current'])}",
             *gap_lines(item),
             f"Dữ liệu lần trước: {'ĐỦ' if item['prev_complete'] else 'CHƯA ĐỦ'} | "
@@ -2183,7 +2195,7 @@ def render_first_scan_export(items, stamp):
         symbol = item["symbol"]
         lines += [
             "----------------------------------------------------",
-            f"🟢 TOKEN: {symbol}   (mint: {item['mint']})",
+            f"{title_icon(item)}TOKEN: {symbol}   (mint: {item['mint']})",
             f"Lần quét đầu: {pretty_stamp(item['time_current'])}",
             f"Dữ liệu lần này: {'ĐỦ' if item.get('complete') else 'CHƯA ĐỦ'}",
         ]

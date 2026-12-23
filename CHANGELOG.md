@@ -2,6 +2,20 @@
 
 ## 1.4.3
 
+### Vòng 12
+- Quét lại quá sát lần trước: khi có từ 2 lần quét ĐỦ nhưng chưa có cặp cách nhau ít nhất CHAIN_MIN_GAP_HOURS (2 giờ),
+  phần gom/xả và tiềm năng nhóm đang gom nay dùng nhãn GMGN như lần quét đầu, thay vì so số dư của hai lần quét sát nhau
+  (gần như mọi ví "đứng yên" nên báo "không thấy nhóm đang gom"). Có dòng: "Lần quét trước chỉ cách X phút, chưa đủ 2 giờ
+  để so sánh số dư; gom/xả dưới đây theo số liệu GMGN (như lần quét đầu)." Biến động nhóm ở khối "AI THẬT SỰ ĐANG CẦM COIN"
+  vẫn hiện, kèm "[khoảng ngắn giữa hai lần quét sát nhau]". Câu kết luận bỏ phần "Nhóm/ví lớn đang gom: không thấy.
+  Số dư ví thường ... (cả cửa sổ X -> X ...)" trong trường hợp này. Mức Đỏ/Vàng/Xanh không đổi.
+- Khối xu hướng: khi chuỗi chỉ có ảnh hiện tại, không in "Cả cửa sổ X -> X (dưới 1 phút)"; ghi "Cả cửa sổ: chưa đủ lần quét
+  ĐỦ dữ liệu cách nhau ít nhất 2 giờ để so sánh."
+- Khi đã có cặp cách nhau >= 2 giờ: giữ nguyên, so sánh số dư là căn cứ chính.
+- Dòng tiêu đề "TOKEN: ..." dùng đúng màu của kết luận đang in (trước đây luôn 🟢).
+- Lời/lỗ đã chốt khác 0 nhưng làm tròn thành 0 nay ghi số lẻ, ví dụ "-$0.16 (lỗ)" thay vì "-$0 (lỗ)".
+- Nhóm "đang gom"/"đang xả" qua từ 3 lần quét mà khoảng mới nhất đi ngược chiều: ghi "(tính qua cả chuỗi: ...)".
+
 ### Vòng 11
 - Câu "Không bật cảnh báo xả (giá chưa tăng đủ ngưỡng hoặc số dư ví thường không giảm ròng)." nay ghi đúng lý do của
   khoảng mới nhất, theo cùng điều kiện với cảnh báo xả (giá tăng >= DIST_PRICE_RISE_PCT VÀ số dư ví thường giảm ròng).

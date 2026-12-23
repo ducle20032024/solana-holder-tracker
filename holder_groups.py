@@ -818,6 +818,8 @@ def layers_text(g):
     và khoảng mới nhất, mỗi số ghi ngày. Chỉ đổi câu chữ, không đổi mức Đỏ/Vàng/Xanh."""
     if not g or g.get("complete_scans", 0) < 2:
         return ""
+    if (g.get("flow_analysis") or {}).get("short_pair"):
+        return ""   # r12: hai lần quét sát nhau, chưa có cửa sổ hợp lệ -> không thêm câu gom/xả theo số dư
     parts = []
     gs = [x for x in g["groups"] if x["move"]["status"] == "gom"]
     if gs:
@@ -852,6 +854,22 @@ def layers_text(g):
 # ============================================================
 # Gộp lại cho một token
 # ============================================================
+def _short_pair_seconds(entries, cfg):
+    """v1.4.3 r12: có >= 2 ảnh chụp ĐỦ nhưng KHÔNG có cặp cách nhau >= CHAIN_MIN_GAP_HOURS (tính từ ảnh hiện tại)
+    -> _chain_snaps dùng 2 ảnh đủ gần nhất, tức hai lần quét quá sát nhau để so số dư.
+    Trả về số giây giữa 2 ảnh đủ gần nhất (có thể None nếu thiếu giờ), hoặc None nếu không rơi vào trường hợp này."""
+    if not entries or entries[-1][1].get("complete") is not True:
+        return None, False
+    comp = [(n, sn) for n, sn in entries if sn.get("complete") is True]
+    if len(comp) < 2:
+        return None, False
+    chain = ht.select_chain(comp, cfg.chain_min_gap_hours * 3600.0, max(3, cfg.chain_max_snapshots))
+    if len(chain) >= 2:
+        return None, False
+    t0, t1 = ht.snapshot_time(comp[-2][1]), ht.snapshot_time(comp[-1][1])
+    return ((t1 - t0).total_seconds() if t0 and t1 else None), True
+
+
 def _chain_snaps(entries, cfg):
     """Ảnh chụp để xét gom/xả: CHỈ ảnh chụp ĐỦ dữ liệu (complete=True), và ảnh hiện tại phải đủ.
     Chuỗi cách nhau >= CHAIN_MIN_GAP_HOURS; chưa có thì 2 ảnh đủ gần nhất. Không có cặp đủ -> []."""
@@ -1047,6 +1065,15 @@ def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, co
     solo_kind = {w: ("Ví bundle/sniper" if w in bundle else "Ví dev") for w in solo if w in db}
     fa = analyze_flow({"groups": groups}, cfg, cur, flow, len(flow), solo, snaps, _lookup, local, dev_wallets,
                       solo_kind, history=[sn for _, sn in entries])
+    # v1.4.3 r12: hai lần quét ĐỦ sát nhau (< CHAIN_MIN_GAP_HOURS) và chưa có cặp cách đủ xa -> gom/xả và tiềm năng
+    # theo nhãn GMGN như lần quét đầu, không kết luận theo so sánh số dư của khoảng ngắn.
+    sp_secs, sp = _short_pair_seconds(entries, cfg)
+    fa["short_pair"] = bool(sp and len(snaps) >= 2)
+    fa["short_pair_seconds"] = sp_secs if fa["short_pair"] else None
+    fa["short_pair_gap_hours"] = cfg.chain_min_gap_hours
+    if fa["short_pair"]:
+        _use_gmgn_basis_for_short_pair(fa, fa["stats"], local, dev_wallets, cfg, cur, history=[sn for _, sn in entries],
+                                       flow=flow)
     stats = fa.pop("stats")
     fa["lookup_order"] = lookup_order_log
     fa["gmgn_saved_from"] = flow_saved_from
@@ -1372,6 +1399,12 @@ def behavior_notes(b, gmgn_sold_pct=None):
 
 
 def _usd_signed(x):
+    # r12: số khác 0 nhưng làm tròn thành 0 -> ghi thêm số lẻ, để không thành "-$0 (lỗ)".
+    if x and round(abs(x)) == 0:
+        txt = f"{abs(x):,.2f}"
+        if float(txt.replace(",", "")) == 0:
+            txt = f"{abs(x):,.4f}".rstrip("0")
+        return ("+" if x > 0 else "-") + "$" + txt
     return ("+" if x > 0 else "-" if x < 0 else "") + "$" + f"{abs(x):,.0f}"
 
 
@@ -1526,6 +1559,33 @@ def _flow_line(e, fa):
     return s
 
 
+def _use_gmgn_basis_for_short_pair(fa, stats, local, dev_wallets, cfg, cur, history, flow):
+    """v1.4.3 r12: đặt lại căn cứ gom/xả về nhãn GMGN (như lần quét đầu) khi hai lần quét ĐỦ quá sát nhau.
+    Chỉ đổi phần gom/xả + tiềm năng; số dư, biến động nhóm và kết luận Đỏ/Vàng/Xanh giữ nguyên."""
+    for e in fa["entities"]:
+        code = (e["flow"] or {}).get("code")
+        e["accum"] = code in FLOW_ACCUM
+        e["basis"] = "nhãn GMGN"
+        e["agree"] = None
+    fa["has_pair"] = False
+    accum = sorted([e for e in fa["entities"] if e["accum"]], key=lambda e: (-e["pct"], e["name"]))
+    now_ts = _scan_time(cur)
+    for e in accum:
+        if "potential" not in e:
+            e["behavior"] = coin_behavior(e["members"], history or [cur], cur, flow)
+            e["potential"] = _potential(e, stats, local, dev_wallets, cfg, now_ts)
+    fa["accum"] = accum
+
+
+def short_pair_note(fa):
+    """Dòng giải thích khi gom/xả dùng nhãn GMGN vì lần quét trước quá sát."""
+    secs = fa.get("short_pair_seconds")
+    gap = fa.get("short_pair_gap_hours", 2.0)
+    when = f"chỉ cách {ht.format_gap(secs)}" if secs is not None else "quá sát lần này"
+    return (f"Lần quét trước {when}, chưa đủ {gap:g} giờ để so sánh số dư; "
+            "gom/xả dưới đây theo số liệu GMGN (như lần quét đầu).")
+
+
 def incomplete_note_lines(g):
     """v1.4.3 r9: ảnh chụp hiện tại CHƯA ĐỦ -> một dòng lưu ý ngay trước [GOM HAY XẢ]. Chỉ hiển thị."""
     if not g or g.get("complete") is not False or not g.get("flow_analysis"):
@@ -1540,7 +1600,9 @@ def flow_lines(g):
         return []
     n = fa["n_rows"]
     lines = ["  [GOM HAY XẢ - phân tích holder theo GMGN, chỉ để tham khảo]:"]
-    if fa["has_pair"]:
+    if fa.get("short_pair"):
+        lines.append("  - " + short_pair_note(fa))
+    elif fa["has_pair"]:
         lines.append("  - Có từ 2 lần quét ĐỦ dữ liệu: so sánh số dư giữa các lần quét là căn cứ chính; nhãn GMGN để đối chiếu.")
     else:
         lines.append("  - Chưa có cặp lần quét ĐỦ dữ liệu: dùng số liệu mua/bán/chuyển mà GMGN ghi cho từng ví.")
@@ -1701,6 +1763,9 @@ def summary3_lines(g):
     who = "; ".join(f"{e['name']} {ht.fmt_pct(e['pct'])}" for e in top) or "không rõ"
     l1 = (f"  - Ai đang cầm: top 10 ví thật cầm {ht.fmt_pct(g['top10_real_pct'])}; lớn nhất: {who}.")
     basis = "so sánh số dư giữa các lần quét" if fa["has_pair"] else "số liệu GMGN, chưa có cặp lần quét để so"
+    if fa.get("short_pair"):
+        basis = (f"số liệu GMGN, lần quét trước chỉ cách {ht.format_gap(fa['short_pair_seconds'])}"
+                 if fa.get("short_pair_seconds") is not None else "số liệu GMGN, lần quét trước quá sát")
     parts = []
     for kind, word in (("group", "nhóm"), ("wallet", "ví đứng riêng")):
         cnt = {}
@@ -1742,11 +1807,18 @@ def summary3_lines(g):
 # ============================================================
 # Xuất báo cáo
 # ============================================================
-def _move_str(m):
+def _move_str(m, short_pair=False):
     if not m or m.get("status") is None:
         return "chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so)"
-    return (f"{MOVE_TEXT[m['status']]} ({m['net_pct']:+.2f}% qua {len(m['series_pct'])} lần quét, "
-            f"khoảng mới nhất {m['last_pct']:+.2f}%)")
+    n = len(m["series_pct"])
+    # r12: "đang gom"/"đang xả" tính theo cả chuỗi; nếu khoảng mới nhất đi ngược chiều thì nói rõ.
+    whole = f"{m['net_pct']:+.2f}% qua {n} lần quét"
+    if n >= 3 and ((m["status"] == "gom" and m["last_pct"] < 0) or (m["status"] == "xa" and m["last_pct"] > 0)):
+        whole = "tính qua cả chuỗi: " + whole
+    s = f"{MOVE_TEXT[m['status']]} ({whole}, khoảng mới nhất {m['last_pct']:+.2f}%)"
+    if short_pair:
+        s += " [khoảng ngắn giữa hai lần quét sát nhau]"
+    return s
 
 
 def group_lines(g, symbol="", max_groups=6):
@@ -1754,6 +1826,7 @@ def group_lines(g, symbol="", max_groups=6):
     if not g:
         return []
     v = g.get("verdict") or {}
+    sp = bool((g.get("flow_analysis") or {}).get("short_pair"))   # r12
     lines = ["  [AI THẬT SỰ ĐANG CẦM COIN - chỉ để tham khảo, không phải tín hiệu mua]:"]
     if v:
         lines.append(f"  - KẾT LUẬN: {v['line_ref']}")
@@ -1765,12 +1838,12 @@ def group_lines(g, symbol="", max_groups=6):
                  f"top {g['top_k']} ví thật cầm {ht.fmt_pct(g['topk_real_pct'])}")
     exited = f"; {g['creator_exited']}/{g['creator_count']} ví tạo token không còn giữ" if g.get("creator_exited") else ""
     lines.append(f"  - Dev (ví tạo token, ví được dev nạp SOL, ví dev-tracer): {g['dev_count']} ví, "
-                 f"cầm {ht.fmt_pct(g['dev_pct'])}, {_move_str(g['dev_move'])}{exited}")
+                 f"cầm {ht.fmt_pct(g['dev_pct'])}, {_move_str(g['dev_move'], sp)}{exited}")
     lines.append(f"  - Bundle/sniper (vào trong {g['bundle_first_seconds']:g} giây đầu VÀ còn cầm "
                  f">= {g['bundle_min_hold_pct']:g}% supply): {g['bundle_count']} ví, cầm {ht.fmt_pct(g['bundle_pct'])}, "
-                 f"{_move_str(g['bundle_move'])}")
+                 f"{_move_str(g['bundle_move'], sp)}")
     lines.append(f"  - Dev + bundle cộng lại: {g['devbundle_count']} ví, cầm {ht.fmt_pct(g['devbundle_pct'])}, "
-                 f"{_move_str(g['devbundle_move'])}")
+                 f"{_move_str(g['devbundle_move'], sp)}")
     if g.get("gmgn_stop"):
         lines.append(f"  - GMGN dừng sớm: {g['gmgn_stop']}. Phần nguồn tiền / lịch sử có thể thiếu.")
     if not g["data_ok"]:
@@ -1783,7 +1856,7 @@ def group_lines(g, symbol="", max_groups=6):
         tr = gr["track"]
         ind = " [nhóm gộp gián tiếp: các ví nối nhau qua nhiều liên kết, độ tin cậy thấp hơn]" if gr.get("indirect") else ""
         lines.append(f"  - {KIND_TEXT[gr['kind']].capitalize()}: {len(gr['members'])} ví "
-                     f"({gr['holding']} ví còn giữ), cầm {ht.fmt_pct(gr['pct'])}, {_move_str(gr['move'])}{ind}")
+                     f"({gr['holding']} ví còn giữ), cầm {ht.fmt_pct(gr['pct'])}, {_move_str(gr['move'], sp)}{ind}")
         if gr["reasons"]:
             lines.append(f"    Vì sao gộp: {'; '.join(gr['reasons'][:3])}")
         ds = tr.get("display_status", tr["status"])
