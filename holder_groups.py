@@ -792,7 +792,10 @@ def verdict(g, cfg, dist_warning=False, net_pct=None):
     else:
         level = "xanh"
         indep = g.get("independent_move") or {}
-        if indep.get("status") == "gom":
+        # r17: short_pair -> "gom" của ví độc lập chỉ tính từ khoảng ngắn (< CHAIN_MIN_GAP_HOURS), không gọi là "đang gom";
+        # dùng cùng câu như nhánh else (như baton). Chỉ đổi chữ, mức Xanh giữ nguyên.
+        _sp = bool((g.get("flow_analysis") or {}).get("short_pair"))
+        if indep.get("status") == "gom" and not _sp:
             reason = f"ví độc lập đang gom; dev {dev:.1f}%, bundle {bun:.1f}%"
         else:
             reason = (f"không thấy nhóm cùng chủ cầm từ {cfg.verdict_yellow_group_pct:g}% tổng cung trở lên; "

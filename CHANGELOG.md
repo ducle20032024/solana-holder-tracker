@@ -2,6 +2,19 @@
 
 ## 1.4.3
 
+### Vòng 17
+- Kết luận Xanh khi hai lần quét sát nhau (short_pair: chưa có cặp cách >= CHAIN_MIN_GAP_HOURS): không còn ghi
+  "ví độc lập đang gom" ("gom" đó chỉ tính từ khoảng ngắn); dùng câu của nhánh else như baton:
+  "không thấy nhóm cùng chủ cầm từ 8% tổng cung trở lên; top 10 ví thật cầm X%, dev Y%, bundle Z%".
+  Không short_pair thì giữ "ví độc lập đang gom". Mức màu không đổi.
+- Cảnh báo "⚠️ Hai lần quét chỉ cách X: thay đổi số dư trong khoảng này chưa đủ để kết luận gom hay xả; gom/xả xem ở
+  mục GOM HAY XẢ." (báo cáo và console) hiện khi hai lần quét gần nhất cách < CHAIN_MIN_GAP_HOURS (2 giờ),
+  trước chỉ khi < 10 phút. Cách >= 2 giờ thì không có cảnh báo.
+- Khối TỔNG KẾT: "chênh lệch ví thường", "Ví nghi pool/CEX (... tách riêng)", "Ví pool/hạ tầng đã loại" dùng
+  fmt_signed_pct_change: giá trị khác 0 nhưng làm tròn thành 0.0000 thì hiện thêm chữ số (testicle: ví nghi pool/CEX
+  +0.00000003% supply). Giá trị 0 thật và giá trị bình thường giữ nguyên.
+- Chỉ đổi chữ và hiển thị; mức Đỏ/Vàng/Xanh, gom/xả, tiềm năng, ngưỡng không đổi.
+
 ### Vòng 16
 - Phần trăm thay đổi của từng ví (báo cáo: dòng Tăng/Giảm/Đổi, ví gom dần; console và Telegram: danh sách ví tăng/giảm số dư):
   thay đổi khác 0 nhưng làm tròn 4 chữ số thành 0.0000 thì hiện thêm chữ số thập phân tới khi thấy giá trị khác 0

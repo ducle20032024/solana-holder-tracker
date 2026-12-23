@@ -2041,13 +2041,23 @@ def format_gap(seconds):
 SHORT_GAP_SECONDS = 600
 
 
+def _gap_warning_hours(item):
+    """r17: số giờ tối thiểu CHAIN_MIN_GAP_HOURS của kết quả (trend, rồi flow_analysis); không có thì 2.0."""
+    hours = ((item or {}).get("trend") or {}).get("min_gap_hours")
+    if hours is None:
+        hours = (((item or {}).get("groups") or {}).get("flow_analysis") or {}).get("short_pair_gap_hours")
+    return 2.0 if hours is None else float(hours)
+
+
 def gap_lines(item):
     """Dòng 'khoảng cách giữa hai lần quét' (kèm cảnh báo nếu quá ngắn). Rỗng nếu không biết."""
     gap = item.get("gap_seconds")
     if gap is None:
         return []
     out = [f"Khoảng cách giữa hai lần quét: {format_gap(gap)}"]
-    if gap < SHORT_GAP_SECONDS:
+    # r17: cảnh báo khi hai lần quét gần nhất cách < CHAIN_MIN_GAP_HOURS (trước: < SHORT_GAP_SECONDS = 10 phút),
+    # cùng ngưỡng với nhãn "chưa đủ 2 giờ" của danh sách ví thay đổi.
+    if gap < _gap_warning_hours(item) * 3600.0:
         # r15: không nói "gần như không có biến động thật" (báo cáo vẫn phân tích gom/xả theo GMGN)
         out.append(f"⚠️ Hai lần quét chỉ cách {format_gap(gap)}: thay đổi số dư trong khoảng này chưa đủ để kết luận "
                    "gom hay xả; gom/xả xem ở mục GOM HAY XẢ.")
@@ -2064,14 +2074,14 @@ def summary_lines(item, symbol):
         f"  - Ví tăng: {sm['up_count']} (trong đó ví mới: {sm['new_count']}) | "
         f"ví giảm: {sm['down_count']} (bán sạch hoặc gần sạch: {sm['exit_count']})",
         f"  - Tổng tăng {fmt_signed_pct_change(sm['up_pct'])}% | tổng giảm {fmt_down_total_pct(sm['down_pct'])}% | "
-        f"chênh lệch ví thường {sm['net_pct']:+.4f}% supply",
+        f"chênh lệch ví thường {fmt_signed_pct_change(sm['net_pct'])}% supply",
     ]
     if item.get("suspect_count"):
         lines.append(f"  - Ví nghi pool/CEX ({item['suspect_count']} ví, tách riêng): "
-                     f"{sm['suspect_net_pct']:+.4f}% supply")
+                     f"{fmt_signed_pct_change(sm['suspect_net_pct'])}% supply")
     if sm["excluded_changed"]:
         lines.append(f"  - Ví pool/hạ tầng đã loại ({sm['excluded_changed']} ví đổi số dư): "
-                     f"{sm['excluded_net_pct']:+.4f}% supply "
+                     f"{fmt_signed_pct_change(sm['excluded_net_pct'])}% supply "
                      "(với ví pool: tăng thường là có người bán vào pool, giảm là có người mua ra; chỉ là gợi ý)")
     if abs(sm["supply_change_ui"]) >= 0.5:
         lines.append(f"  - Tổng cung đổi {sm['supply_change_ui']:+,.2f} {symbol} giữa hai lần quét "
