@@ -641,7 +641,18 @@ def track_record(group, balances, wallet_stats, local, dev_wallets, cfg):
     else:
         status = "chua_du"
         notes.append("chưa đủ dữ liệu")
-    return {"status": status, "checked": len(known), "notes": notes}
+    # r5: nhãn HIỂN THỊ dùng cùng căn cứ lời/lỗ từng ví ở mọi nơi. Khi GMGN không có tỷ lệ thắng và trạng thái
+    # là "lẫn lộn", xét theo lời/lỗ đã chốt. "status" giữ nguyên làm đầu vào cho kết luận Đỏ/Vàng/Xanh.
+    display = status
+    if status == "trung_tinh" and known:
+        pw = per_wallet_history(members, balances, wallet_stats, cfg)
+        pr = pw.get("profits") or []
+        if pw.get("missing_wr") and pr:
+            if all(x > 0 for x in pr) and sum(pr) > 0:
+                display = "tiem_nang"
+            elif all(x <= 0 for x in pr) and sum(pr) < 0:
+                display = "lo"
+    return {"status": status, "display_status": display, "checked": len(known), "notes": notes}
 
 
 def fetch_wallet_stats(wallets, cfg, getter, budget):
@@ -1026,7 +1037,8 @@ def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, co
     for n, gr in enumerate(groups):
         ok = n < cfg.track_max_groups or n in looked_ids
         gr["track"] = track_record(gr, bal_now, stats, local, dev_wallets, cfg) if ok else \
-            {"status": "chua_du", "checked": 0, "notes": ["không tra (vượt giới hạn số nhóm được tra)"]}
+            {"status": "chua_du", "display_status": "chua_du", "checked": 0,
+             "notes": ["không tra (vượt giới hạn số nhóm được tra)"]}
     all_sorted = sorted(((w, int(v)) for w, v in cur["holders"].items()), key=lambda kv: (-kv[1], kv[0]))
     pc = lambda ws: ht.pct_of_supply(sum(bal_now.get(w, 0) for w in ws), supply)  # noqa: E731
     return {
@@ -1350,15 +1362,8 @@ def _potential(ent, stats, local, dev_wallets, cfg, now_ts):
     if lab.get("sold_pct") is not None:
         notes.append(f"GMGN: đã bán {lab['sold_pct']:.1f}% trên coin này")
     notes += behavior_notes(ent.get("behavior"), lab.get("sold_pct"))
-    status = tr["status"]
-    # r4: chỉ ở phần tiềm năng (không đổi gr["track"] hay kết luận): khi GMGN không có tỷ lệ thắng,
-    # xét lời/lỗ theo lời/lỗ đã chốt của từng ví.
-    if status == "trung_tinh" and pw.get("missing_wr") and pw.get("profits"):
-        pr = pw["profits"]
-        if all(x > 0 for x in pr):
-            status = "tiem_nang"
-        elif all(x <= 0 for x in pr) and sum(pr) < 0:
-            status = "lo"
+    # r5: dùng nhãn hiển thị chung với phần nhóm cũ (track_record.display_status)
+    status = tr.get("display_status", tr["status"])
     if status == "chua_du":
         notes.insert(0, "lịch sử lời/lỗ: chưa đủ dữ liệu")
         if ent.get("no_history_reason"):
@@ -1640,9 +1645,10 @@ def group_lines(g, symbol="", max_groups=6):
                      f"({gr['holding']} ví còn giữ), cầm {ht.fmt_pct(gr['pct'])}, {_move_str(gr['move'])}{ind}")
         if gr["reasons"]:
             lines.append(f"    Vì sao gộp: {'; '.join(gr['reasons'][:3])}")
-        why = f" ({gr['no_history_reason']})" if tr["status"] == "chua_du" and gr.get("no_history_reason") else ""
-        lines.append(f"    Lịch sử: {TRACK_TEXT[tr['status']]}" + why
-                     + (f" ({'; '.join(tr['notes'])})" if tr["notes"] and tr["status"] != "chua_du" else ""))
+        ds = tr.get("display_status", tr["status"])
+        why = f" ({gr['no_history_reason']})" if ds == "chua_du" and gr.get("no_history_reason") else ""
+        lines.append(f"    Lịch sử: {TRACK_TEXT[ds]}" + why
+                     + (f" ({'; '.join(tr['notes'])})" if tr["notes"] and ds != "chua_du" else ""))
         lines.append("    Ví: " + ", ".join(short(w) for w in gr["members"][:6])
                      + (f" (+{len(gr['members']) - 6} ví)" if len(gr["members"]) > 6 else ""))
         lines.append(f"    Soi ví: https://solscan.io/account/{gr['members'][0]}")

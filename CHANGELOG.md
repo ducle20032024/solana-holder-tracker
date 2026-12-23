@@ -122,3 +122,6 @@ Who really holds the coin: real-holder view, same-owner groups, group track reco
 - "hạng 1–50 tăng" -> "các ví đang ở hạng 1–50 tăng".
 - Tóm tắt tiềm năng thêm một câu cho mỗi nhóm đang gom.
 - Danh sách GMGN đã lưu: ghi ngày lưu, cảnh báo nếu cũ hơn 24 giờ, không dùng nếu cũ hơn 7 ngày.
+
+### v1.4.3 vòng 5
+- Nhãn lịch sử hiển thị dùng chung một căn cứ ở phần nhóm cũ, tiềm năng và tóm tắt: khi GMGN không có tỷ lệ thắng và trạng thái là "lẫn lộn", xét theo lời/lỗ đã chốt từng ví (mọi ví đều lời và tổng dương -> "có lịch sử lời"). Lưu ở display_status; track["status"] giữ nguyên làm đầu vào kết luận Đỏ/Vàng/Xanh.
