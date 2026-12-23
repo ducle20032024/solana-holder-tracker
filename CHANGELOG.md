@@ -2,6 +2,9 @@
 
 ## 1.4.3
 
+### Vòng 10
+- Cảnh báo khi ảnh chụp CHƯA ĐỦ: "Sẽ KHÔNG xếp hạng gom/xả." đổi thành "Sẽ KHÔNG xếp hạng TOP VÍ GOM/XẢ giữa các lần quét." để không bị hiểu là không có nhãn gom/xả theo GMGN. Chỉ đổi chữ.
+
 ### Vòng 9
 
 - **Lưu ý khi dữ liệu holder CHƯA ĐỦ.** Nếu ảnh chụp hiện tại chưa đủ (bị cắt ở MAX_PAGES, dừng sớm, thiếu hoặc vượt tổng cung),

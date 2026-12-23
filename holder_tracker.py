@@ -1822,7 +1822,7 @@ def process_token(session, cfg, symbol, mint, counter, now=None, first_scans=Non
             print(f"⚠️⚠️ [{symbol}] CẢNH BÁO: snapshot CHƯA ĐỦ "
                   f"(MAX_PAGES={cfg.max_pages}, {len(accounts)} token account).")
             print("   Trang Helius không sắp theo số dư, ví có nhiều token account có thể bị đếm thiếu.")
-        print("   Sẽ KHÔNG xếp hạng gom/xả.")
+        print("   Sẽ KHÔNG xếp hạng TOP VÍ GOM/XẢ giữa các lần quét.")
         if stop not in ("no_new", "cursor_repeat"):
             print("   Tăng MAX_PAGES trong .env nếu muốn quét đủ (công thức và ví dụ EXAMPLE: xem README).")
 
