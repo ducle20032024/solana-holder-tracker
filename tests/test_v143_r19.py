@@ -50,7 +50,7 @@ def test_opening_states_window_down_and_latest_up(cfg):
     v = g["verdict"]
     assert v["level"] == "vang"
     assert v["line"].startswith("🟡 Vàng: Không thấy cờ đỏ, nhưng cả cửa sổ 15/12 20:45 -> 23/12 14:28 giảm ròng "
-                                "-3.64%, nhưng khoảng mới nhất 23/12 08:02 -> 14:28 tăng +0.54%.")
+                                "-3.64%, còn khoảng mới nhất 23/12 08:02 -> 14:28 tăng +0.54%.")
     assert OLD not in v["line"]
     assert "khoảng mới nhất 23/12 08:02 -> 23/12 14:28: +0.54% supply" in v["line"]   # phần sau giữ nguyên
 
@@ -68,7 +68,7 @@ def test_opening_other_reason_unchanged(cfg):
     g["top10_real_pct"] = 30.5
     ht.add_trend_context(g, tr, cfg, False, -0.43)
     assert g["verdict"]["line"].startswith("🟡 Vàng: Top 10 ví thật cầm 30.5% tổng cung.")
-    assert "nhưng khoảng mới nhất" not in g["verdict"]["line"]
+    assert "khoảng mới nhất" not in g["verdict"]["line"].split(". ")[0]
 
 
 def test_opening_latest_end_keeps_date_when_other_day():

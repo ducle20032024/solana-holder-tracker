@@ -831,7 +831,7 @@ def _end_stamp(start, end):
 
 
 def _window_down_latest_up_text(g):
-    """r19: 'cả cửa sổ A -> B giảm ròng X%, nhưng khoảng mới nhất C -> D tăng Y%' khi số dư ví thường cả cửa sổ
+    """r19: 'cả cửa sổ A -> B giảm ròng X%, còn khoảng mới nhất C -> D tăng Y%' khi số dư ví thường cả cửa sổ
     giảm ròng (< 0) nhưng khoảng mới nhất tăng (> 0). Ngược lại trả về ''."""
     if not g or (g.get("flow_analysis") or {}).get("short_pair"):
         return ""
@@ -842,7 +842,7 @@ def _window_down_latest_up_text(g):
     if not (w["net_pct"] < 0 < last["net_pct"]):
         return ""
     return (f"cả cửa sổ {_short_stamp(w['from'])} -> {_short_stamp(w['to'])} giảm ròng {w['net_pct']:+.2f}%, "
-            f"nhưng khoảng mới nhất {_short_stamp(last['from'])} -> {_end_stamp(last['from'], last['to'])} "
+            f"còn khoảng mới nhất {_short_stamp(last['from'])} -> {_end_stamp(last['from'], last['to'])} "
             f"tăng {last['net_pct']:+.2f}%")
 
 

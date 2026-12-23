@@ -2,6 +2,14 @@
 
 ## 1.4.3
 
+### Vòng 20
+- Câu mở đầu kết luận của vòng 19 ("Không thấy cờ đỏ, nhưng số dư ví thường giảm ròng theo cả cửa sổ" khi khoảng mới
+  nhất tăng) bị lặp chữ "nhưng". Đổi "nhưng" thứ hai thành "còn": "Không thấy cờ đỏ, nhưng cả cửa sổ 15/12 20:45 ->
+  23/12 14:28 giảm ròng -3.64%, còn khoảng mới nhất 23/12 08:02 -> 14:28 tăng +0.54%." Áp dụng ở console Kết luận,
+  export KẾT LUẬN NHANH, KẾT LUẬN và Telegram. Kết luận PENGUIN giữ nguyên.
+- Giữ nguyên số ví/nhóm "GMGN ghi khác" ở dòng tóm tắt gom/xả của vòng 19.
+- Chỉ đổi chữ; mức Đỏ/Vàng/Xanh, gom/xả, tiềm năng, ngưỡng không đổi.
+
 ### Vòng 19
 - Kết luận mở đầu bằng "Không thấy cờ đỏ, nhưng số dư ví thường giảm ròng theo cả cửa sổ" trong khi khoảng mới nhất
   tăng: mở đầu nói cả hai vế kèm ngày giờ, ví dụ "Không thấy cờ đỏ, nhưng cả cửa sổ 15/12 20:45 -> 23/12 14:28 giảm ròng
