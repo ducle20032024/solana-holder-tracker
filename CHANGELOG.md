@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.4.4
+- Thêm khối **KẾT LUẬN HÀNH ĐỘNG** ở đầu mỗi coin trên console (ngay dưới dòng `📊 <coin>:`), trong file `WALLETS`
+  và `FIRST_SCAN` (ngay dưới `KẾT LUẬN NHANH`), và trên Telegram:
+  - Tách nhãn rõ `Rủi ro:` (giữ nguyên màu rủi ro Đỏ/Vàng/Xanh hiện có) và `Hành động:` (không làm lẫn màu rủi ro
+    với màu hành động; ví dụ `baton` giữ rủi ro 🟢 Xanh, hành động 🟡 CHƯA NÊN VÀO).
+  - Bố cục 3 ý chính + dòng lưu ý `Chỉ để tham khảo, không phải tín hiệu mua/bán.`:
+    1. `Xu hướng`: `ĐANG ĐƯỢC GOM` / `ĐANG BỊ XẢ` / `KHÔNG THẤY GOM, KHÔNG THẤY XẢ` / `CHƯA RÕ` kèm số liệu đối chiếu.
+    2. `Đội gom`: `mạnh` / `trung bình` / `yếu` / `không có đội gom` (hoặc `chưa rõ` khi thiếu dữ liệu nguồn tiền / bundle,
+       không ghi "không có đội gom" như thể đã kiểm tra).
+    3. `Hành động`: `🟢 CÓ THỂ CÂN NHẮC VÀO` / `🟡 CHƯA NÊN VÀO` / `🔴 NÊN THOÁT HÀNG nếu đang cầm, KHÔNG VÀO`
+       (riêng trường hợp chỉ 1 ví lớn xả >= 1.0% supply: `Nếu đang cầm: nên thoát hoặc giảm hàng. Không vào.`).
+  - `🟡 Tiếp tục quan sát` chỉ dùng khi thiếu dữ liệu (lần quét đầu, ảnh chụp chưa đủ, hoặc `short_pair` chưa có
+    chuỗi ảnh chụp đủ cách nhau >= 2 giờ) và nói rõ thiếu gì, cần quét thêm gì. Nếu `short_pair` nhưng đã có chuỗi
+    ảnh chụp cũ cách >= 2 giờ thì dùng chuỗi đó (như v1.4.3 r18).
+  - Xét cả ví thật đã bán sạch rời top 50 (giảm >= 1.0% supply trong khoảng mới nhất >= 2 giờ) nhờ tính trực tiếp
+    trên hai ảnh cuối của chuỗi trong `analyze_trend`, cùng các nhánh nhóm cùng chủ >= 8% xả, dev+bundle >= 5% xả,
+    giá tăng >= 5% nhưng ví thường giảm, và hạng 1–50 giảm kèm ví thường giảm <= -2% ở khoảng mới nhất.
+- Không sửa màu rủi ro Đỏ/Vàng/Xanh hay bất kỳ dòng kết luận hiện có nào của v1.4.3.
+
 ## 1.4.3
 
 ### Vòng 22

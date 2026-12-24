@@ -1096,7 +1096,7 @@ def test_console_summary_is_short_and_has_no_secrets(cfg):
     out = ht.build_console_summary([_result(cur, prev, cfg)])
     assert "cách 6 giờ 0 phút" in out and "Gom:" in out and "Xả:" in out
     assert a[:6] in out and a not in out  # chỉ in địa chỉ rút gọn
-    assert len(out.splitlines()) <= 8
+    assert len(out.splitlines()) <= 14
 
 
 def test_run_once_prints_console_summary(cfg, capsys):

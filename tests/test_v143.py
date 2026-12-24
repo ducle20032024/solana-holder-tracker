@@ -319,4 +319,4 @@ def test_pda_in_exclusion_list_counted_as_pda_everywhere():
 
 
 def test_version_is_143():
-    assert ht.VERSION == "1.4.3"
+    assert ht.VERSION == "1.4.4"

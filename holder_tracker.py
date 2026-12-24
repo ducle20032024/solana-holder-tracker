@@ -32,7 +32,7 @@ except ImportError:  # pragma: no cover
     load_dotenv = None
 
 BASE_DIR = Path(__file__).resolve().parent
-VERSION = "1.4.3"
+VERSION = "1.4.4"
 
 # ============================================================
 # Cấu hình (đọc từ môi trường / .env)
@@ -1459,6 +1459,7 @@ def analyze_trend(entries, exclusions, cfg=None):
     out = {"chain_names": [n for n, _ in chain], "chain_len": len(chain),
            "min_gap_hours": cfg.chain_min_gap_hours, "enough": len(chain) >= 3,
            "accumulators": [], "groups": [], "bands": [], "window": None, "last": None,
+           "last_big_sellers": [], "last_largest_seller": None,
            "dist_warning": False, "dist_status": None, "accum_ok": False, "conclusion": [],
            "price_drop_strong_pct": cfg.price_drop_strong_pct}
     concl = out["conclusion"]
@@ -1493,6 +1494,27 @@ def analyze_trend(entries, exclusions, cfg=None):
                 "price_pct": price_change_pct(prices[-2], prices[-1]),
                 "supply_change_ui": ui_amount(int(cur["supply_raw"]) - int(prev["supply_raw"]), dec)}
         out["last"] = last
+        ranks_prev = holder_ranks(ords[-2])
+        ranks_cur = holder_ranks(ords[-1])
+        sellers = []
+        largest_seller = None
+        for w, prev_raw in ords[-2].items():
+            cur_raw = ords[-1].get(w, 0)
+            if cur_raw >= prev_raw:
+                continue
+            diff_pct = pct(cur_raw - prev_raw)
+            rec = {
+                "wallet": w, "prev_pct": pct(prev_raw), "cur_pct": pct(cur_raw), "diff_pct": diff_pct,
+                "rank_previous": ranks_prev.get(w), "rank_current": ranks_cur.get(w),
+                "sold_out": cur_raw == 0, "near_exit": cur_raw > 0 and cur_raw * 100 < prev_raw,
+            }
+            if largest_seller is None or (diff_pct, w) < (largest_seller["diff_pct"], largest_seller["wallet"]):
+                largest_seller = rec
+            if diff_pct <= -ACTION_BIG_SELLER_PCT:
+                sellers.append(rec)
+        sellers.sort(key=lambda x: (x["diff_pct"], x["wallet"]))
+        out["last_big_sellers"] = sellers
+        out["last_largest_seller"] = largest_seller
         if last["price_pct"] is None:
             miss = "lần quét trước" if prices[-2] is None else "lần quét này"
             out["dist_status"] = f"{MSG_NO_DIST_PRICE} ({miss} chưa có giá)"
@@ -1839,6 +1861,362 @@ def quick_verdict_lines(item):
     g = item.get("groups") or {}
     return [f"KẾT LUẬN NHANH: {g['verdict']['line_ref']}"] if g.get("verdict") else []
 
+# ============================================================
+# v1.4.4: KẾT LUẬN HÀNH ĐỘNG (chỉ để tham khảo, không đổi mức rủi ro Đỏ/Vàng/Xanh)
+# ============================================================
+ACTION_BIG_SELLER_PCT = 1.0       # ví thật giảm >= 1.0% supply trong khoảng mới nhất (>= 2 giờ) -> đang bị xả
+ACTION_DEVBUNDLE_MIN_PCT = 5.0    # dev+bundle cầm >= 5.0% và đang xả -> đang bị xả
+ACTION_ORDINARY_DROP_PCT = -2.0   # hạng 1-50 giảm và ví thường giảm <= -2.0% ở khoảng mới nhất -> đang bị xả
+ACTION_TEAM_STRONG_PCT = 8.0      # đội gom mạnh: >= 8% supply
+ACTION_TEAM_MED_PCT = 3.0         # đội gom trung bình: >= 3% supply
+ACTION_DISCLAIMER = "Chỉ để tham khảo, không phải tín hiệu mua/bán."
+_RISK_LABELS = {"do": "🔴 Đỏ", "vang": "🟡 Vàng", "xanh": "🟢 Xanh"}
+_ACTION_EMOJIS = {"xanh": "🟢", "vang": "🟡", "do": "🔴"}
+_TEAM_LABELS = {
+    "manh": "mạnh", "trung_binh": "trung bình", "yeu": "yếu",
+    "khong_co": "không có đội gom", "chua_ro": "chưa rõ",
+}
+
+
+def effective_risk_verdict(item):
+    """Mức rủi ro đang hiển thị (gộp cờ an toàn hợp đồng v1.4.2 nếu có, không thì kết luận nhóm ví)."""
+    fv = (item.get("insights") or {}).get("final_verdict")
+    if fv and (fv.get("added_red") or fv.get("added_yellow")):
+        return fv
+    return (item.get("groups") or {}).get("verdict")
+
+
+def _short_w(addr):
+    return f"{addr[:6]}…{addr[-4:]}" if addr and len(addr) > 12 else str(addr or "")
+
+
+def _top50_band(trend):
+    for b in (trend or {}).get("bands") or []:
+        if str(b.get("label", "")).startswith("hạng 1"):
+            return b
+    return None
+
+
+def _fmt_numbers_summary(trend, top50, largest_seller=None):
+    parts = []
+    chain_len = (trend or {}).get("chain_len") or 0
+    if top50 and len(top50.get("series_pct") or []) >= 2:
+        s = top50["series_pct"]
+        win_d = s[-1] - s[0]
+        last_d = s[-1] - s[-2]
+        if chain_len >= 3:
+            parts.append(f"hạng 1–50: {s[0]:.2f}% -> {s[-1]:.2f}%, cả cửa sổ {win_d:+.2f}%, khoảng mới nhất {last_d:+.2f}%")
+        else:
+            parts.append(f"hạng 1–50: {s[0]:.2f}% -> {s[-1]:.2f}%, {last_d:+.2f}%")
+    win = (trend or {}).get("window") or {}
+    last = (trend or {}).get("last") or {}
+    w_net, l_net = win.get("net_pct"), last.get("net_pct")
+    if chain_len >= 3 and w_net is not None and l_net is not None:
+        parts.append(f"ví thường: cả cửa sổ {w_net:+.2f}%, khoảng mới nhất {l_net:+.2f}%")
+    elif l_net is not None:
+        parts.append(f"ví thường: {l_net:+.2f}%")
+    elif w_net is not None:
+        parts.append(f"ví thường: {w_net:+.2f}%")
+    p_pct = last.get("price_pct")
+    if p_pct is not None:
+        lbl = "giá khoảng mới nhất" if chain_len >= 3 else "giá"
+        parts.append(f"{lbl}: {p_pct:+.2f}%")
+    if largest_seller and largest_seller.get("diff_pct", 0) > -ACTION_BIG_SELLER_PCT:
+        parts.append(f"ví xả lớn nhất: {largest_seller['diff_pct']:+.2f}%")
+    return "; ".join(parts)
+
+
+def _eval_team_strength(g, trend):
+    """Đánh giá sức mạnh đội gom từ các nhóm cùng chủ + ví đứng riêng trong top đang gom theo so sánh số dư."""
+    if not g:
+        return "chua_ro", "chưa rõ (chưa bật phân tích nhóm ví)", {}
+    fa = g.get("flow_analysis") or {}
+    if not fa.get("has_pair"):
+        return "chua_ro", "chưa rõ (chưa có cặp lần quét đủ để so sánh số dư)", {}
+    accum = fa.get("accum") or []
+    if not accum:
+        if not g.get("data_ok") and not g.get("groups"):
+            return "chua_ro", "chưa rõ (thiếu dữ liệu nguồn tiền / bundle)", {}
+        return "khong_co", "không có đội gom", {"n_sides": 0, "team_pct": 0.0}
+    n_sides = len(accum)
+    team_pct = sum(float(e.get("pct") or 0.0) for e in accum)
+    loss_sides = sum(1 for e in accum if (e.get("potential") or {}).get("status") in ("lo", "chuyen_xa"))
+    disagree_sides = sum(1 for e in accum if e.get("agree") is False)
+    chain_len = (trend or {}).get("chain_len") or 0
+    team_rising_all = False
+    if chain_len >= 3 and all(len(((e.get("move") or {}).get("series_pct") or [])) == chain_len for e in accum):
+        series = [sum(e["move"]["series_pct"][i] for e in accum) for i in range(chain_len)]
+        team_rising_all = all(series[i] > series[i - 1] for i in range(1, chain_len))
+    loss_ok = (loss_sides * 2) < n_sides
+    disagree_ok = (disagree_sides * 2) < n_sides
+    if team_pct >= ACTION_TEAM_STRONG_PCT and chain_len >= 3 and team_rising_all and loss_ok and disagree_ok:
+        code = "manh"
+    elif team_pct >= ACTION_TEAM_MED_PCT and loss_ok:
+        code = "trung_binh"
+    else:
+        code = "yeu"
+    details = [f"{n_sides} bên gom cầm {team_pct:.2f}% supply"]
+    if code == "manh":
+        details.append(f"tăng đều qua {chain_len} lần quét")
+        details.append(f"{loss_sides}/{n_sides} bên lịch sử lỗ")
+        if disagree_sides:
+            details.append(f"{disagree_sides}/{n_sides} bên GMGN ghi khác")
+    elif code == "trung_binh":
+        if team_pct < ACTION_TEAM_STRONG_PCT:
+            details.append(f"từ {ACTION_TEAM_MED_PCT:g}% đến dưới {ACTION_TEAM_STRONG_PCT:g}%")
+        elif chain_len < 3:
+            details.append(f"mới có {chain_len} lần quét đủ >= {trend.get('min_gap_hours', 2):g} giờ nên tối đa trung bình")
+        elif not team_rising_all:
+            details.append("không tăng đều ở mọi khoảng")
+        elif not disagree_ok:
+            details.append(f"{disagree_sides}/{n_sides} bên GMGN ghi khác")
+        if loss_sides:
+            details.append(f"{loss_sides}/{n_sides} bên lịch sử lỗ")
+    else:
+        if team_pct < ACTION_TEAM_MED_PCT:
+            details.append(f"dưới ngưỡng {ACTION_TEAM_MED_PCT:g}%")
+        if not loss_ok:
+            details.append(f"{loss_sides}/{n_sides} bên lịch sử lỗ")
+        if disagree_sides:
+            details.append(f"{disagree_sides}/{n_sides} bên GMGN ghi khác")
+    meta = {"n_sides": n_sides, "team_pct": team_pct, "loss_sides": loss_sides,
+            "disagree_sides": disagree_sides, "team_rising_all": team_rising_all}
+    return code, f"{_TEAM_LABELS[code]} ({'; '.join(details)})", meta
+
+
+def compute_action_conclusion(item, cfg=None):
+    """v1.4.4: tính khối KẾT LUẬN HÀNH ĐỘNG (thứ tự a -> b -> c -> d). Chỉ để tham khảo;
+    KHÔNG sửa màu rủi ro Đỏ/Vàng/Xanh hay các dòng kết luận hiện có."""
+    cfg = cfg or Config()
+    g = item.get("groups") or {}
+    fa = g.get("flow_analysis") or {}
+    trend = item.get("trend") or {}
+    rv = effective_risk_verdict(item)
+    risk_level = rv.get("level") if isinstance(rv, dict) else None
+    risk_label = _RISK_LABELS.get(risk_level, "⚪ Chưa rõ")
+    gap_h = trend.get("min_gap_hours", getattr(cfg, "chain_min_gap_hours", 2.0))
+
+    def _pack(t_code, t_label, t_text, tm_code, tm_text, a_code, a_color, a_text, red_br=None, single_sel=False):
+        return {
+            "risk_level": risk_level, "risk_label": risk_label,
+            "trend_code": t_code, "trend_label": t_label, "trend_text": t_text,
+            "team_code": tm_code, "team_label": _TEAM_LABELS.get(tm_code, tm_code), "team_text": tm_text,
+            "action_code": a_code, "action_color": a_color, "action_emoji": _ACTION_EMOJIS[a_color],
+            "action_text": a_text, "red_branches": list(red_br or ()), "single_big_seller": single_sel,
+            "disclaimer": ACTION_DISCLAIMER,
+        }
+
+    # --- (a) Thiếu dữ liệu: lần quét đầu, ảnh chưa đủ, hoặc short_pair không có chuỗi >= 2 giờ ---
+    is_first = bool(item.get("first_scan"))
+    cur_complete = bool(item.get("complete")) if is_first else bool(item.get("cur_complete", True))
+    chain_len = int(trend.get("chain_len") or 0)
+    if is_first or not cur_complete or chain_len < 2:
+        if is_first:
+            if not cur_complete:
+                why = describe_incomplete(item.get("incomplete_reason")) if item.get("incomplete_reason") else ""
+                miss = f"lần quét đầu chưa đủ dữ liệu holder{f': {why}' if why else ''}"
+                need = f"tăng MAX_PAGES để quét đủ dữ liệu, sau đó quét lại sau ít nhất {gap_h:g} giờ"
+            else:
+                miss = f"mới có 1 lần quét đủ dữ liệu, thiếu lần quét thứ hai cách >= {gap_h:g} giờ"
+                need = f"cần quét lại sau ít nhất {gap_h:g} giờ để so sánh số dư"
+        elif not cur_complete:
+            why = describe_incomplete(item.get("cur_incomplete_reason")) if item.get("cur_incomplete_reason") else ""
+            miss = f"lần quét hiện tại chưa đủ dữ liệu holder{f': {why}' if why else ''}"
+            need = "cần quét đủ dữ liệu (tăng MAX_PAGES nếu bị cắt trang) rồi đối soát lại"
+        elif fa.get("short_pair"):
+            secs = fa.get("short_pair_seconds") or item.get("gap_seconds")
+            gt = format_gap(secs) or f"dưới {gap_h:g} giờ"
+            miss = f"hai lần quét đủ gần nhất chỉ cách {gt}, chưa đủ ngưỡng {gap_h:g} giờ"
+            need = f"cần quét lại sau ít nhất {gap_h:g} giờ kể từ mốc trước để so sánh số dư"
+        elif not item.get("prev_complete", True):
+            miss = f"lần quét trước chưa đủ dữ liệu, chưa có cặp 2 lần quét đủ cách >= {gap_h:g} giờ"
+            need = f"cần quét lại sau ít nhất {gap_h:g} giờ để có cặp dữ liệu đủ"
+        else:
+            miss = f"chưa có cặp 2 lần quét đủ dữ liệu cách nhau >= {gap_h:g} giờ"
+            need = f"cần quét lại sau ít nhất {gap_h:g} giờ"
+
+        if not g.get("data_ok"):
+            team_txt = f"chưa rõ (thiếu dữ liệu nguồn tiền / bundle và chưa có cặp lần quét đủ cách >= {gap_h:g} giờ)"
+        else:
+            gm_acc = fa.get("accum") or []
+            if not fa.get("has_pair") and fa.get("gmgn_list_ok") and gm_acc:
+                gm_pct = sum(float(e.get("pct") or 0.0) for e in gm_acc)
+                team_txt = (f"chưa rõ (chưa có cặp lần quét đủ cách >= {gap_h:g} giờ; "
+                            f"tham khảo nhãn GMGN: {len(gm_acc)} bên {gm_pct:.2f}% supply, không dùng để quyết định vào/ra)")
+            else:
+                team_txt = f"chưa rõ (chưa có cặp lần quét đủ cách >= {gap_h:g} giờ)"
+        return _pack("chua_ro", "CHƯA RÕ", f"CHƯA RÕ ({miss})", "chua_ro", team_txt,
+                     "quan_sat", "vang", f"Tiếp tục quan sát ({need})")
+
+    # --- Từ đây trở xuống: đã có chuỗi >= 2 ảnh chụp ĐỦ cách >= 2 giờ ---
+    team_code, team_txt, _team_meta = _eval_team_strength(g, trend)
+    top50 = _top50_band(trend)
+    top50_s = (top50.get("series_pct") or []) if top50 else []
+    top50_win_d = (top50_s[-1] - top50_s[0]) if len(top50_s) >= 2 else None
+    top50_last_d = (top50_s[-1] - top50_s[-2]) if len(top50_s) >= 2 else None
+    win = trend.get("window") or {}
+    last = trend.get("last") or {}
+    ord_win, ord_last = win.get("net_pct"), last.get("net_pct")
+
+    # Lấy danh sách ví thật xả >= 1.0% trong khoảng mới nhất (>= 2 giờ)
+    if "last_big_sellers" in trend:
+        big_sellers = list(trend.get("last_big_sellers") or [])
+        largest_seller = trend.get("last_largest_seller")
+    else:
+        big_sellers = []
+        largest_seller = None
+        for w in item.get("top_distributing") or []:
+            if w.get("suspect"):
+                continue
+            dp = float(w.get("pct_supply_diff") or 0.0)
+            rec = {
+                "wallet": w["wallet"], "prev_pct": float(w.get("pct_supply_current") or 0.0) - dp,
+                "cur_pct": float(w.get("pct_supply_current") or 0.0), "diff_pct": dp,
+                "rank_previous": w.get("rank_previous"), "rank_current": w.get("rank_current"),
+                "sold_out": w.get("status") == "thoat", "near_exit": bool(w.get("near_exit")),
+            }
+            if largest_seller is None or dp < largest_seller["diff_pct"]:
+                largest_seller = rec
+            if dp <= -ACTION_BIG_SELLER_PCT:
+                big_sellers.append(rec)
+
+    nums_txt = _fmt_numbers_summary(trend, top50, largest_seller)
+
+    # --- (b) ĐANG BỊ XẢ ---
+    red_branches = []
+    red_reasons = []
+
+    # b1: ví thật xả >= 1.0% supply trong khoảng mới nhất (>= 2h), gồm cả ví đã bán sạch rời top 50
+    if big_sellers:
+        red_branches.append("b1_big_seller")
+        s_parts = []
+        for s in big_sellers[:3]:
+            rk = f"lần trước hạng #{s['rank_previous']}" if s.get("rank_previous") else "ví thường"
+            vb = "đã bán sạch" if s.get("sold_out") else ("đã bán gần sạch" if s.get("near_exit") else "đã bán")
+            s_parts.append(f"{_short_w(s['wallet'])} ({rk}) {vb} {s['diff_pct']:+.2f}% supply")
+        if len(big_sellers) > 3:
+            s_parts.append(f"và {len(big_sellers) - 3} ví khác >= {ACTION_BIG_SELLER_PCT:g}%")
+        red_reasons.append("; ".join(s_parts))
+
+    # b2: nhóm cùng chủ cầm >= 8% (lần trước hoặc lần này) đang xả
+    grp_th = getattr(cfg, "verdict_yellow_group_pct", 8.0)
+    dump_groups = []
+    for gr in g.get("groups") or []:
+        mv = gr.get("move") or {}
+        if mv.get("status") != "xa":
+            continue
+        sp = mv.get("series_pct") or []
+        prev_pct = sp[-2] if len(sp) >= 2 else 0.0
+        cur_pct = float(gr.get("pct") or 0.0)
+        if cur_pct >= grp_th or prev_pct >= grp_th:
+            dump_groups.append((gr, prev_pct, cur_pct))
+    if dump_groups:
+        red_branches.append("b2_big_group_dump")
+        for gr, pp, cp in dump_groups[:2]:
+            red_reasons.append(f"nhóm cùng chủ ({len(gr.get('members') or [])} ví) đang xả ({pp:.2f}% -> {cp:.2f}% supply)")
+
+    # b3: dev+bundle cầm >= 5% (lần trước hoặc lần này) đang xả
+    db_mv = g.get("devbundle_move") or {}
+    db_sp = db_mv.get("series_pct") or []
+    db_prev = db_sp[-2] if len(db_sp) >= 2 else 0.0
+    db_cur = float(g.get("devbundle_pct") or 0.0)
+    if db_mv.get("status") == "xa" and (db_cur >= ACTION_DEVBUNDLE_MIN_PCT or db_prev >= ACTION_DEVBUNDLE_MIN_PCT):
+        red_branches.append("b3_devbundle_dump")
+        red_reasons.append(f"dev+bundle đang xả ({db_prev:.2f}% -> {db_cur:.2f}% supply)")
+
+    # b4: giá tăng >= 5% và số dư ví thường giảm (< 0)
+    if trend.get("dist_warning"):
+        red_branches.append("b4_price_up_ord_down")
+        p_pct = last.get("price_pct")
+        red_reasons.append(f"giá tăng {p_pct:+.2f}% trong khi ví thường giảm {ord_last:+.2f}%"
+                           if p_pct is not None and ord_last is not None else "giá tăng nhưng ví thường giảm")
+
+    # b5: hạng 1-50 giảm ở khoảng mới nhất VÀ ví thường giảm <= -2% ở khoảng mới nhất
+    if top50_last_d is not None and top50_last_d < 0 and ord_last is not None and ord_last <= ACTION_ORDINARY_DROP_PCT:
+        red_branches.append("b5_top50_down_ord_drop2")
+        red_reasons.append(f"hạng 1–50 giảm {top50_last_d:+.2f}% và ví thường giảm {ord_last:+.2f}% ở khoảng mới nhất")
+
+    if red_branches:
+        if red_branches == ["b1_big_seller"] and len(big_sellers) == 1:
+            s = big_sellers[0]
+            rk = f"lần trước hạng #{s['rank_previous']}" if s.get("rank_previous") else "lần trước trong ví thường"
+            vb = "đã bán sạch" if s.get("sold_out") else ("đã bán gần sạch" if s.get("near_exit") else "đã bán")
+            one_txt = f"Một ví lớn ({_short_w(s['wallet'])}, {rk}) {vb} {s['diff_pct']:+.2f}% supply"
+            t_txt = f"ĐANG BỊ XẢ ({one_txt}{f'; {nums_txt}' if nums_txt else ''})"
+            return _pack("xa", "ĐANG BỊ XẢ", t_txt, team_code, team_txt,
+                         "thoat_mot_vi", "do", "Nếu đang cầm: nên thoát hoặc giảm hàng. Không vào.",
+                         red_branches, single_sel=True)
+        why_txt = "; ".join(red_reasons)
+        t_txt = f"ĐANG BỊ XẢ ({why_txt}{f' | {nums_txt}' if nums_txt else ''})"
+        return _pack("xa", "ĐANG BỊ XẢ", t_txt, team_code, team_txt,
+                     "thoat", "do", "NÊN THOÁT HÀNG nếu đang cầm, KHÔNG VÀO.",
+                     red_branches, single_sel=False)
+
+    # --- (c) ĐANG ĐƯỢC GOM ---
+    accum = (fa.get("accum") or []) if fa.get("has_pair") else []
+    if (top50_win_d is not None and top50_win_d > 0
+            and top50_last_d is not None and top50_last_d > 0
+            and len(accum) > 0):
+        t_txt = f"ĐANG ĐƯỢC GOM ({nums_txt})" if nums_txt else "ĐANG ĐƯỢC GOM"
+        ok_team = team_code in ("manh", "trung_binh")
+        ok_ord = (ord_win is not None and ord_win >= 0) and (ord_last is not None and ord_last >= 0)
+        ok_risk = risk_level != "do"
+        if ok_team and ok_ord and ok_risk:
+            return _pack("gom", "ĐANG ĐƯỢC GOM", t_txt, team_code, team_txt,
+                         "vao", "xanh", "CÓ THỂ CÂN NHẮC VÀO (đội gom đạt ngưỡng, ví thường không giảm, không có cờ đỏ)")
+        blockers = []
+        if not ok_team:
+            blockers.append(f"đội gom {_TEAM_LABELS.get(team_code, team_code)}")
+        if not ok_ord:
+            ord_parts = []
+            if ord_win is not None and ord_win < 0:
+                ord_parts.append(f"cả cửa sổ {ord_win:+.2f}%")
+            if ord_last is not None and ord_last < 0 and (chain_len >= 3 or not ord_parts):
+                ord_parts.append(f"khoảng mới nhất {ord_last:+.2f}%")
+            blockers.append(f"ví thường giảm: {', '.join(ord_parts)}" if ord_parts else "thiếu số dư ví thường")
+        if not ok_risk:
+            blockers.append("mức rủi ro đang là Đỏ")
+        return _pack("gom", "ĐANG ĐƯỢC GOM", t_txt, team_code, team_txt,
+                     "chua_vao", "vang", f"CHƯA NÊN VÀO ({'; '.join(blockers)})")
+
+    # --- (d) KHÔNG THẤY GOM, KHÔNG THẤY XẢ ---
+    t_txt = f"KHÔNG THẤY GOM, KHÔNG THẤY XẢ ({nums_txt})" if nums_txt else "KHÔNG THẤY GOM, KHÔNG THẤY XẢ"
+    return _pack("khong_ro_xu_huong", "KHÔNG THẤY GOM, KHÔNG THẤY XẢ", t_txt, team_code, team_txt,
+                 "chua_vao", "vang", "CHƯA NÊN VÀO (không thấy đội gom rõ ràng)")
+
+
+def action_conclusion_lines(item, style="export", cfg=None):
+    """Định dạng khối KẾT LUẬN HÀNH ĐỘNG cho file WALLETS/FIRST_SCAN, console, hoặc Telegram."""
+    act = item.get("action")
+    if not isinstance(act, dict) or "trend_text" not in act:
+        act = compute_action_conclusion(item, cfg)
+    if style == "console":
+        return [
+            "   KẾT LUẬN HÀNH ĐỘNG:",
+            f"     Rủi ro: {act['risk_label']}",
+            f"     Xu hướng: {act['trend_text']}",
+            f"     Đội gom: {act['team_text']}",
+            f"     Hành động: {act['action_emoji']} {act['action_text']}",
+            f"     {act['disclaimer']}",
+        ]
+    if style == "telegram":
+        return [
+            "KẾT LUẬN HÀNH ĐỘNG:",
+            f"- Rủi ro: {act['risk_label']}",
+            f"- Xu hướng: {act['trend_text']}",
+            f"- Đội gom: {act['team_text']}",
+            f"- Hành động: {act['action_emoji']} {act['action_text']}",
+            f"- {act['disclaimer']}",
+        ]
+    return [
+        "KẾT LUẬN HÀNH ĐỘNG:",
+        f"  - Rủi ro: {act['risk_label']}",
+        f"  - Xu hướng: {act['trend_text']}",
+        f"  - Đội gom: {act['team_text']}",
+        f"  - Hành động: {act['action_emoji']} {act['action_text']}",
+        f"  - {act['disclaimer']}",
+    ]
+
 
 def hi_report(ins):
     if not ins:
@@ -1964,6 +2342,9 @@ def process_token(session, cfg, symbol, mint, counter, now=None, first_scans=Non
         first = {"first_scan": True, "symbol": symbol, "mint": mint, "time_current": cur_name,
                  "complete": snap.get("complete") is True, "incomplete_reason": snap.get("incomplete_reason"),
                  "price_current": snap.get("price_usd"), "groups": g, "insights": ins}
+        first["action"] = compute_action_conclusion(first, cfg)
+        for line in action_conclusion_lines(first, style="console", cfg=cfg):
+            print(line)
         if isinstance(first_scans, list):
             first_scans.append(first)
         else:
@@ -1986,6 +2367,7 @@ def process_token(session, cfg, symbol, mint, counter, now=None, first_scans=Non
                       bool(result["trend"].get("dist_warning")), ordinary_net_pct(result, result["trend"]))
     finish_insights(ins, result["groups"])
     result["insights"] = ins
+    result["action"] = compute_action_conclusion(result, cfg)
     for line in hi_console(ins):
         print(f"   {line}")
     if not result["cur_complete"] or not result["prev_complete"]:
@@ -2233,6 +2615,7 @@ def render_export(results, stamp):
             f"lần này: {'ĐỦ' if item['cur_complete'] else 'CHƯA ĐỦ'}",
             *price_header_lines(item),
             *quick_verdict_lines(item),
+            *action_conclusion_lines(item, style="export"),
             "----------------------------------------------------", "",
             *summary_lines(item, symbol),
             *hg_report(item.get("groups"), symbol),
@@ -2319,6 +2702,7 @@ def render_first_scan_export(items, stamp):
             lines.append(f"KẾT LUẬN NHANH: {fv['line_ref']}")
         elif g.get("verdict"):
             lines.append(f"KẾT LUẬN NHANH: {g['verdict']['line_ref']}")
+        lines += action_conclusion_lines(item, style="export")
         lines += ["----------------------------------------------------", ""]
         lines += hg_report(item.get("groups"), symbol)
         lines += hi_report(item.get("insights"))
@@ -2543,6 +2927,7 @@ def build_console_summary(results, top=3):
         head = f"\n📊 {sym}: {pretty_stamp(r.get('time_previous'))} -> {pretty_stamp(r.get('time_current'))}"
         gap = format_gap(r.get("gap_seconds"))
         lines.append(head + (f" (cách {gap})" if gap else ""))
+        lines += action_conclusion_lines(r, style="console")
         lines += ["   " + x for x in gap_lines(r)[1:]]
         sm = r.get("summary")
         if sm:
@@ -2573,6 +2958,7 @@ def build_telegram_text(results):
         gap = format_gap(r.get("gap_seconds"))
         lines.append(f"\n== {r['symbol']} ({pretty_stamp(r['time_previous'])} -> "
                      f"{pretty_stamp(r['time_current'])}{', cách ' + gap if gap else ''}) ==")
+        lines += action_conclusion_lines(r, style="telegram")
         sm = r.get("summary")
         if sm:
             lines.append(f"Ví tăng {sm['up_count']} | ví giảm {sm['down_count']} | "
