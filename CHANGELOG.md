@@ -17,6 +17,7 @@
   - Xét cả ví thật đã bán sạch rời top 50 (giảm >= 1.0% supply trong khoảng mới nhất >= 2 giờ) nhờ tính trực tiếp
     trên hai ảnh cuối của chuỗi trong `analyze_trend`, cùng các nhánh nhóm cùng chủ >= 8% xả, dev+bundle >= 5% xả,
     giá tăng >= 5% nhưng ví thường giảm, và hạng 1–50 giảm kèm ví thường giảm <= -2% ở khoảng mới nhất.
+- Sửa nhánh đỏ b1 theo review: khi **đúng một** ví thật bán >= 1.0% supply trong khoảng mới nhất và không có nhánh đỏ nào khác (b2–b5), nếu ví thường **và** hạng 1–50 đều tăng (> 0) ở khoảng mới nhất thì không còn kết luận `ĐANG BỊ XẢ`; kết luận theo `ĐANG ĐƯỢC GOM` hoặc `KHÔNG THẤY GOM, KHÔNG THẤY XẢ` như bình thường, và dòng `Xu hướng` ghi thêm `lưu ý: một ví lớn (<ví>, lần trước hạng #N) đã bán [sạch] -X.XX% supply`. Nếu một trong hai không tăng hoặc thiếu số liệu, hoặc có từ hai ví bán >= 1.0%, thì vẫn đỏ như cũ. Trên 52 ảnh đã lưu chỉ PENGUIN 19/12 19:49 được hạ.
 - Không sửa màu rủi ro Đỏ/Vàng/Xanh hay bất kỳ dòng kết luận hiện có nào của v1.4.3.
 
 ## 1.4.3

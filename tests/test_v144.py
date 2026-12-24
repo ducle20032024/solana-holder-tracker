@@ -451,3 +451,88 @@ def test_data_ok_false_with_pair_does_not_say_khong_co_doi_gom():
     act = ht.compute_action_conclusion(item)
     assert act["team_code"] == "chua_ro"
     assert "không có đội gom" not in act["team_text"].lower()
+
+
+# --- Review b3d1bc1: ngoại lệ b1 khi đúng một ví bán >= 1% mà ví thường và hạng 1-50 đều tăng ---
+def _seller(n=20, diff=-1.16, prev=1.16, cur=0.0, rank=4, sold_out=True):
+    return {
+        "wallet": _w(n), "prev_pct": prev, "cur_pct": cur, "diff_pct": diff,
+        "rank_previous": rank, "rank_current": None if sold_out else rank + 10,
+        "sold_out": sold_out, "near_exit": False,
+    }
+
+
+def test_b1_single_seller_downgraded_when_ordinary_and_top50_both_rise():
+    # Like PENGUIN 19/12 19:49: one wallet #4 sold out -1.16%, top 1-50 +10.01%, ordinary +1.85%
+    item = _base_item(
+        chain_len=2, top50_series=(25.09, 35.10), ord_win=1.85, ord_last=1.85, price_last=-8.02,
+        big_sellers=[_seller()], risk_level="vang",
+    )
+    act = ht.compute_action_conclusion(item)
+    assert act["action_color"] != "do"
+    assert act["trend_code"] != "xa"
+    assert act["red_branches"] == []
+    assert act["single_big_seller"] is False
+    assert "lưu ý: một ví lớn (" in act["trend_text"]
+    assert "lần trước hạng #4) đã bán sạch -1.16% supply" in act["trend_text"]
+    assert act["risk_label"] == "🟡 Vàng"
+
+    # Same case on branch (c) ĐANG ĐƯỢC GOM: note still present, not red
+    item_c = _base_item(
+        chain_len=2, top50_series=(25.09, 35.10), ord_win=1.85, ord_last=1.85,
+        big_sellers=[_seller()], accum=[_accum_ent(4.0)], risk_level="vang",
+    )
+    act_c = ht.compute_action_conclusion(item_c)
+    assert act_c["trend_code"] == "gom"
+    assert act_c["action_color"] != "do"
+    assert "lưu ý: một ví lớn (" in act_c["trend_text"]
+
+    # Top 1-50 flat (not > 0) -> still red
+    act_flat = ht.compute_action_conclusion(_base_item(
+        chain_len=2, top50_series=(25.09, 25.09), ord_last=1.85, big_sellers=[_seller()],
+    ))
+    assert act_flat["action_color"] == "do"
+    assert act_flat["red_branches"] == ["b1_big_seller"]
+
+
+def test_b1_single_seller_stays_red_when_ordinary_falls():
+    # Like Warren 07/12: one wallet sold -1.20%, top 1-50 +1.78%, ordinary -2.24%
+    act = ht.compute_action_conclusion(_base_item(
+        chain_len=2, top50_series=(41.95, 43.73), ord_win=-2.24, ord_last=-2.24,
+        big_sellers=[_seller(diff=-1.20, prev=1.20, rank=12)],
+    ))
+    assert act["trend_code"] == "xa"
+    assert act["action_color"] == "do"
+    assert act["red_branches"] == ["b1_big_seller"]
+    assert "lưu ý" not in act["trend_text"]
+
+    # Ordinary flat (0) is not > 0 -> still red
+    act0 = ht.compute_action_conclusion(_base_item(
+        chain_len=2, top50_series=(41.95, 43.73), ord_last=0.0, big_sellers=[_seller()],
+    ))
+    assert act0["action_color"] == "do"
+
+    # Missing ordinary net -> still red
+    act_none = ht.compute_action_conclusion(_base_item(
+        chain_len=2, top50_series=(41.95, 43.73), ord_win=None, ord_last=None, big_sellers=[_seller()],
+    ))
+    assert act_none["action_color"] == "do"
+
+
+def test_b1_two_sellers_stay_red_even_when_both_rise():
+    act = ht.compute_action_conclusion(_base_item(
+        chain_len=2, top50_series=(25.09, 35.10), ord_win=1.85, ord_last=1.85,
+        big_sellers=[_seller(), _seller(n=21, diff=-1.05, prev=1.05, rank=9)],
+    ))
+    assert act["trend_code"] == "xa"
+    assert act["action_color"] == "do"
+    assert "lưu ý" not in act["trend_text"]
+
+
+def test_b1_single_seller_with_other_red_branch_stays_red():
+    grp_dump = {"members": [_w(1), _w(2)], "pct": 7.5, "move": {"status": "xa", "series_pct": [9.0, 8.2, 7.5]}}
+    act = ht.compute_action_conclusion(_base_item(
+        top50_series=(30.0, 32.0, 33.0), ord_last=1.0, big_sellers=[_seller()], groups=[grp_dump],
+    ))
+    assert act["action_color"] == "do"
+    assert "b1_big_seller" in act["red_branches"] and "b2_big_group_dump" in act["red_branches"]

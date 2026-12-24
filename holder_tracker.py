@@ -2136,6 +2136,20 @@ def compute_action_conclusion(item, cfg=None):
         red_branches.append("b5_top50_down_ord_drop2")
         red_reasons.append(f"hạng 1–50 giảm {top50_last_d:+.2f}% và ví thường giảm {ord_last:+.2f}% ở khoảng mới nhất")
 
+    # Ngoại lệ b1 (review b3d1bc1): đúng MỘT ví bán >= 1.0%, không có nhánh đỏ nào khác,
+    # ví thường > 0 VÀ hạng 1-50 > 0 ở khoảng mới nhất -> b1 không làm đỏ; kết luận theo (c) hoặc (d),
+    # dòng xu hướng ghi thêm lưu ý về ví lớn đã bán. Thiếu số liệu (None) hoặc không tăng -> vẫn đỏ như cũ.
+    b1_note = None
+    if (red_branches == ["b1_big_seller"] and len(big_sellers) == 1
+            and ord_last is not None and ord_last > 0
+            and top50_last_d is not None and top50_last_d > 0):
+        s = big_sellers[0]
+        rk = f"lần trước hạng #{s['rank_previous']}" if s.get("rank_previous") else "lần trước trong ví thường"
+        vb = "đã bán sạch" if s.get("sold_out") else ("đã bán gần sạch" if s.get("near_exit") else "đã bán")
+        b1_note = f"lưu ý: một ví lớn ({_short_w(s['wallet'])}, {rk}) {vb} {s['diff_pct']:+.2f}% supply"
+        red_branches = []
+        red_reasons = []
+
     if red_branches:
         if red_branches == ["b1_big_seller"] and len(big_sellers) == 1:
             s = big_sellers[0]
@@ -2158,6 +2172,8 @@ def compute_action_conclusion(item, cfg=None):
             and top50_last_d is not None and top50_last_d > 0
             and len(accum) > 0):
         t_txt = f"ĐANG ĐƯỢC GOM ({nums_txt})" if nums_txt else "ĐANG ĐƯỢC GOM"
+        if b1_note:
+            t_txt = f"ĐANG ĐƯỢC GOM ({nums_txt}; {b1_note})" if nums_txt else f"ĐANG ĐƯỢC GOM ({b1_note})"
         ok_team = team_code in ("manh", "trung_binh")
         ok_ord = (ord_win is not None and ord_win >= 0) and (ord_last is not None and ord_last >= 0)
         ok_risk = risk_level != "do"
@@ -2181,6 +2197,9 @@ def compute_action_conclusion(item, cfg=None):
 
     # --- (d) KHÔNG THẤY GOM, KHÔNG THẤY XẢ ---
     t_txt = f"KHÔNG THẤY GOM, KHÔNG THẤY XẢ ({nums_txt})" if nums_txt else "KHÔNG THẤY GOM, KHÔNG THẤY XẢ"
+    if b1_note:
+        t_txt = (f"KHÔNG THẤY GOM, KHÔNG THẤY XẢ ({nums_txt}; {b1_note})" if nums_txt
+                 else f"KHÔNG THẤY GOM, KHÔNG THẤY XẢ ({b1_note})")
     return _pack("khong_ro_xu_huong", "KHÔNG THẤY GOM, KHÔNG THẤY XẢ", t_txt, team_code, team_txt,
                  "chua_vao", "vang", "CHƯA NÊN VÀO (không thấy đội gom rõ ràng)")
 
