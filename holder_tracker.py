@@ -32,7 +32,7 @@ except ImportError:  # pragma: no cover
     load_dotenv = None
 
 BASE_DIR = Path(__file__).resolve().parent
-VERSION = "1.4.4"
+VERSION = "1.4.5"
 
 # ============================================================
 # Cấu hình (đọc từ môi trường / .env)
@@ -1584,10 +1584,22 @@ def analyze_trend(entries, exclusions, cfg=None):
         concl.append(out["dist_status"])
     if out["enough"]:
         signal = bool(accs) or any(b["rising"] for b in out["bands"])
+        # v1.4.5: chỉ chữ - giảm trong vùng chết 0.15% supply không gọi là "giảm ròng".
         net_negative = window["net_pct"] < 0 or (out["last"] and out["last"]["net_pct"] < 0)
+        net_down_words = ord_net_down(window["net_pct"]) or bool(out["last"] and ord_net_down(out["last"]["net_pct"]))
         pc = window["price_pct"]
         if out["dist_warning"]:
             concl.append("Không đưa nhận định gom vì đang có cảnh báo xả.")
+        elif net_negative and not net_down_words:
+            # v1.4.5: giảm ròng nhưng chưa quá 0.15% supply -> không gọi là "giảm ròng"; accum_ok giữ nguyên như cũ.
+            nets = [f"cả cửa sổ {pretty_stamp(window['from'])} -> {pretty_stamp(window['to'])}: "
+                    f"{window['net_pct']:+.2f}% supply"]
+            if out["last"] and out["last"]["from"] != window["from"]:
+                nets.append(f"khoảng mới nhất {pretty_stamp(out['last']['from'])} -> {pretty_stamp(out['last']['to'])}: "
+                            f"{out['last']['net_pct']:+.2f}% supply")
+            concl.append("Số dư ví thường gần như đứng yên, không giảm ròng đáng kể (" + "; ".join(nets)
+                         + "); chưa tính là giảm ròng vì mức giảm chưa quá "
+                         + f"{ORD_NET_DEADZONE_PCT:g}% supply.")
         elif net_negative:
             # v1.4.3: nói riêng hai lớp thay vì bỏ nhận định gom; ghi cả cửa sổ và khoảng mới nhất kèm ngày.
             nets = [f"cả cửa sổ {pretty_stamp(window['from'])} -> {pretty_stamp(window['to'])}: "
@@ -1870,12 +1882,43 @@ ACTION_ORDINARY_DROP_PCT = -2.0   # hạng 1-50 giảm và ví thường giảm 
 ACTION_TEAM_STRONG_PCT = 8.0      # đội gom mạnh: >= 8% supply
 ACTION_TEAM_MED_PCT = 3.0         # đội gom trung bình: >= 3% supply
 ACTION_DISCLAIMER = "Chỉ để tham khảo, không phải tín hiệu mua/bán."
+ACTION_CHASE_LATEST_PCT = 15.0    # v1.4.5: giá khoảng mới nhất tăng > 15% -> không ra hành động xanh (chờ chỉnh)
+ACTION_CHASE_WINDOW_PCT = 25.0    # v1.4.5: giá cả cửa sổ tăng > 25% VÀ khoảng mới nhất vẫn tăng (> 0%) -> chờ chỉnh
+ACTION_WHALE_SHARE = 0.70         # v1.4.5: 1 ví đơn lẻ chiếm >= 70% đội gom -> đội gom tối đa "trung bình"
+ORD_NET_DEADZONE_PCT = 0.15       # v1.4.5: số dư ví thường giảm chưa quá 0.15% supply -> không gọi là "giảm ròng" (chỉ chữ)
 _RISK_LABELS = {"do": "🔴 Đỏ", "vang": "🟡 Vàng", "xanh": "🟢 Xanh"}
 _ACTION_EMOJIS = {"xanh": "🟢", "vang": "🟡", "do": "🔴"}
 _TEAM_LABELS = {
     "manh": "mạnh", "trung_binh": "trung bình", "yeu": "yếu",
     "khong_co": "không có đội gom", "chua_ro": "chưa rõ",
 }
+
+
+def ord_net_down(x):
+    """v1.4.5: chỉ chữ - số dư ví thường được gọi là "giảm ròng" khi giảm quá ORD_NET_DEADZONE_PCT (% supply)."""
+    return x is not None and x < -ORD_NET_DEADZONE_PCT
+
+
+def _incomplete_advice(reason, gap_h, first=False):
+    """v1.4.5: chỉ khuyên tăng MAX_PAGES khi lý do CHƯA ĐỦ là bị cắt ở MAX_PAGES; lý do khác (oversupply,
+    undersupply, dừng sớm...) thì khuyên quét lại sau vài phút."""
+    parts = [x for x in str(reason or "").split(",") if x]
+    if "max_pages" in parts or not parts:
+        if first:
+            return f"tăng MAX_PAGES để quét đủ dữ liệu, sau đó quét lại sau ít nhất {gap_h:g} giờ"
+        return "cần quét đủ dữ liệu (tăng MAX_PAGES nếu bị cắt trang) rồi đối soát lại"
+    if first:
+        return f"quét lại sau vài phút để có dữ liệu đủ, sau đó quét lại sau ít nhất {gap_h:g} giờ"
+    return "quét lại sau vài phút để có dữ liệu đủ rồi đối soát lại"
+
+
+def _risk_reason_short(item):
+    rv = effective_risk_verdict(item) or {}
+    reason = str(rv.get("reason") or "").strip()
+    if not reason:
+        return "rủi ro cấu trúc Đỏ"
+    first = reason.split(". ")[0].rstrip(".")
+    return first[:160]
 
 
 def effective_risk_verdict(item):
@@ -1955,12 +1998,23 @@ def _eval_team_strength(g, trend):
         code = "trung_binh"
     else:
         code = "yeu"
+    # v1.4.5: bên lớn nhất; nếu là 1 ví đơn lẻ chiếm >= 70% đội thì đội gom không được là "mạnh".
+    top = max(accum, key=lambda e: float(e.get("pct") or 0.0))
+    top_pct = float(top.get("pct") or 0.0)
+    top_share = (top_pct / team_pct) if team_pct > 0 else 0.0
+    whale = (n_sides >= 2 and top.get("kind") == "wallet" and len(top.get("members") or [1]) == 1
+             and top_share >= ACTION_WHALE_SHARE)
+    whale_capped = whale and code == "manh"
+    if whale_capped:
+        code = "trung_binh"
     details = [f"{n_sides} bên gom cầm {team_pct:.2f}% supply"]
+    if n_sides >= 2:
+        details.append(f"bên lớn nhất {top_pct:.2f}%")
     if code == "manh":
         details.append(f"tăng đều qua {chain_len} lần quét")
         details.append(f"{loss_sides}/{n_sides} bên lịch sử lỗ")
         if disagree_sides:
-            details.append(f"{disagree_sides}/{n_sides} bên GMGN ghi khác")
+            details.append(f"{disagree_sides}/{n_sides} bên nhãn GMGN cả đời coin ghi khác")
     elif code == "trung_binh":
         if team_pct < ACTION_TEAM_STRONG_PCT:
             details.append(f"từ {ACTION_TEAM_MED_PCT:g}% đến dưới {ACTION_TEAM_STRONG_PCT:g}%")
@@ -1968,8 +2022,10 @@ def _eval_team_strength(g, trend):
             details.append(f"mới có {chain_len} lần quét đủ >= {trend.get('min_gap_hours', 2):g} giờ nên tối đa trung bình")
         elif not team_rising_all:
             details.append("không tăng đều ở mọi khoảng")
+        elif whale_capped:
+            details.append("đủ điều kiện mạnh nhưng bị giới hạn ở trung bình")
         elif not disagree_ok:
-            details.append(f"{disagree_sides}/{n_sides} bên GMGN ghi khác")
+            details.append(f"{disagree_sides}/{n_sides} bên nhãn GMGN cả đời coin ghi khác")
         if loss_sides:
             details.append(f"{loss_sides}/{n_sides} bên lịch sử lỗ")
     else:
@@ -1978,7 +2034,9 @@ def _eval_team_strength(g, trend):
         if not loss_ok:
             details.append(f"{loss_sides}/{n_sides} bên lịch sử lỗ")
         if disagree_sides:
-            details.append(f"{disagree_sides}/{n_sides} bên GMGN ghi khác")
+            details.append(f"{disagree_sides}/{n_sides} bên nhãn GMGN cả đời coin ghi khác")
+    if whale:
+        details.append(f"1 ví đơn lẻ chiếm {top_share * 100:.1f}% đội")
     meta = {"n_sides": n_sides, "team_pct": team_pct, "loss_sides": loss_sides,
             "disagree_sides": disagree_sides, "team_rising_all": team_rising_all}
     return code, f"{_TEAM_LABELS[code]} ({'; '.join(details)})", meta
@@ -2015,14 +2073,14 @@ def compute_action_conclusion(item, cfg=None):
             if not cur_complete:
                 why = describe_incomplete(item.get("incomplete_reason")) if item.get("incomplete_reason") else ""
                 miss = f"lần quét đầu chưa đủ dữ liệu holder{f': {why}' if why else ''}"
-                need = f"tăng MAX_PAGES để quét đủ dữ liệu, sau đó quét lại sau ít nhất {gap_h:g} giờ"
+                need = _incomplete_advice(item.get("incomplete_reason"), gap_h, first=True)
             else:
                 miss = f"mới có 1 lần quét đủ dữ liệu, thiếu lần quét thứ hai cách >= {gap_h:g} giờ"
                 need = f"cần quét lại sau ít nhất {gap_h:g} giờ để so sánh số dư"
         elif not cur_complete:
             why = describe_incomplete(item.get("cur_incomplete_reason")) if item.get("cur_incomplete_reason") else ""
             miss = f"lần quét hiện tại chưa đủ dữ liệu holder{f': {why}' if why else ''}"
-            need = "cần quét đủ dữ liệu (tăng MAX_PAGES nếu bị cắt trang) rồi đối soát lại"
+            need = _incomplete_advice(item.get("cur_incomplete_reason"), gap_h)
         elif fa.get("short_pair"):
             secs = fa.get("short_pair_seconds") or item.get("gap_seconds")
             gt = format_gap(secs) or f"dưới {gap_h:g} giờ"
@@ -2045,8 +2103,11 @@ def compute_action_conclusion(item, cfg=None):
                             f"tham khảo nhãn GMGN: {len(gm_acc)} bên {gm_pct:.2f}% supply, không dùng để quyết định vào/ra)")
             else:
                 team_txt = f"chưa rõ (chưa có cặp lần quét đủ cách >= {gap_h:g} giờ)"
+        obs = f"Tiếp tục quan sát ({need})"
+        if risk_level == "do":
+            obs += " (lưu ý: rủi ro cấu trúc đang 🔴 Đỏ)"
         return _pack("chua_ro", "CHƯA RÕ", f"CHƯA RÕ ({miss})", "chua_ro", team_txt,
-                     "quan_sat", "vang", f"Tiếp tục quan sát ({need})")
+                     "quan_sat", "vang", obs)
 
     # --- Từ đây trở xuống: đã có chuỗi >= 2 ảnh chụp ĐỦ cách >= 2 giờ ---
     team_code, team_txt, _team_meta = _eval_team_strength(g, trend)
@@ -2157,8 +2218,18 @@ def compute_action_conclusion(item, cfg=None):
             vb = "đã bán sạch" if s.get("sold_out") else ("đã bán gần sạch" if s.get("near_exit") else "đã bán")
             one_txt = f"Một ví lớn ({_short_w(s['wallet'])}, {rk}) {vb} {s['diff_pct']:+.2f}% supply"
             t_txt = f"ĐANG BỊ XẢ ({one_txt}{f'; {nums_txt}' if nums_txt else ''})"
+            a_txt = "Nếu đang cầm: nên thoát hoặc giảm hàng. Không vào."
+            if risk_level != "do":
+                drop = []
+                if ord_last is not None and ord_last <= 0:
+                    drop.append(f"ví thường giảm {ord_last:+.2f}%")
+                if top50_last_d is not None and top50_last_d <= 0:
+                    drop.append(f"hạng 1–50 không tăng {top50_last_d:+.2f}%")
+                tail = (" trong khi " + " và ".join(drop)) if drop else ""
+                a_txt += (f" (một ví lớn đã thoát{tail} ở khoảng mới nhất, nên hành động là 🔴 "
+                          f"dù rủi ro cấu trúc không phải Đỏ)")
             return _pack("xa", "ĐANG BỊ XẢ", t_txt, team_code, team_txt,
-                         "thoat_mot_vi", "do", "Nếu đang cầm: nên thoát hoặc giảm hàng. Không vào.",
+                         "thoat_mot_vi", "do", a_txt,
                          red_branches, single_sel=True)
         why_txt = "; ".join(red_reasons)
         t_txt = f"ĐANG BỊ XẢ ({why_txt}{f' | {nums_txt}' if nums_txt else ''})"
@@ -2177,7 +2248,27 @@ def compute_action_conclusion(item, cfg=None):
         ok_team = team_code in ("manh", "trung_binh")
         ok_ord = (ord_win is not None and ord_win >= 0) and (ord_last is not None and ord_last >= 0)
         ok_risk = risk_level != "do"
-        if ok_team and ok_ord and ok_risk:
+        p_last = last.get("price_pct")
+        p_win = win.get("price_pct")
+        chase = p_last is not None and (p_last > ACTION_CHASE_LATEST_PCT
+                                        or (p_win is not None and p_win > ACTION_CHASE_WINDOW_PCT and p_last > 0))
+        chase_txt = None
+        if chase:
+            if chain_len >= 3 and p_win is not None:
+                chase_txt = (f"giá đã tăng mạnh ({p_last:+.2f}% khoảng mới nhất / {p_win:+.2f}% cả cửa sổ), "
+                             "chờ chỉnh để tránh mua đuổi")
+            else:
+                chase_txt = f"giá đã tăng mạnh ({p_last:+.2f}%), chờ chỉnh để tránh mua đuổi"
+        if not ok_risk:
+            blockers = []
+            if not ok_team:
+                blockers.append(f"đội gom {_TEAM_LABELS.get(team_code, team_code)}")
+            blockers.append(f"rủi ro cấu trúc 🔴 Đỏ: {_risk_reason_short(item)}")
+            if chase:
+                blockers.append(chase_txt)
+            return _pack("gom", "ĐANG ĐƯỢC GOM", t_txt, team_code, team_txt,
+                         "khong_vao", "do", f"KHÔNG VÀO ({'; '.join(blockers)})")
+        if ok_team and ok_ord and not chase:
             return _pack("gom", "ĐANG ĐƯỢC GOM", t_txt, team_code, team_txt,
                          "vao", "xanh", "CÓ THỂ CÂN NHẮC VÀO (đội gom đạt ngưỡng, ví thường không giảm, không có cờ đỏ)")
         blockers = []
@@ -2190,8 +2281,8 @@ def compute_action_conclusion(item, cfg=None):
             if ord_last is not None and ord_last < 0 and (chain_len >= 3 or not ord_parts):
                 ord_parts.append(f"khoảng mới nhất {ord_last:+.2f}%")
             blockers.append(f"ví thường giảm: {', '.join(ord_parts)}" if ord_parts else "thiếu số dư ví thường")
-        if not ok_risk:
-            blockers.append("mức rủi ro đang là Đỏ")
+        if chase:
+            blockers.append(chase_txt)
         return _pack("gom", "ĐANG ĐƯỢC GOM", t_txt, team_code, team_txt,
                      "chua_vao", "vang", f"CHƯA NÊN VÀO ({'; '.join(blockers)})")
 
@@ -2200,6 +2291,10 @@ def compute_action_conclusion(item, cfg=None):
     if b1_note:
         t_txt = (f"KHÔNG THẤY GOM, KHÔNG THẤY XẢ ({nums_txt}; {b1_note})" if nums_txt
                  else f"KHÔNG THẤY GOM, KHÔNG THẤY XẢ ({b1_note})")
+    if risk_level == "do":
+        return _pack("khong_ro_xu_huong", "KHÔNG THẤY GOM, KHÔNG THẤY XẢ", t_txt, team_code, team_txt,
+                     "khong_vao", "do",
+                     f"KHÔNG VÀO (rủi ro cấu trúc 🔴 Đỏ: {_risk_reason_short(item)}; không thấy đội gom rõ ràng)")
     return _pack("khong_ro_xu_huong", "KHÔNG THẤY GOM, KHÔNG THẤY XẢ", t_txt, team_code, team_txt,
                  "chua_vao", "vang", "CHƯA NÊN VÀO (không thấy đội gom rõ ràng)")
 
@@ -2212,7 +2307,7 @@ def action_conclusion_lines(item, style="export", cfg=None):
     if style == "console":
         return [
             "   KẾT LUẬN HÀNH ĐỘNG:",
-            f"     Rủi ro: {act['risk_label']}",
+            f"     Rủi ro cấu trúc: {act['risk_label']}",
             f"     Xu hướng: {act['trend_text']}",
             f"     Đội gom: {act['team_text']}",
             f"     Hành động: {act['action_emoji']} {act['action_text']}",
@@ -2221,7 +2316,7 @@ def action_conclusion_lines(item, style="export", cfg=None):
     if style == "telegram":
         return [
             "KẾT LUẬN HÀNH ĐỘNG:",
-            f"- Rủi ro: {act['risk_label']}",
+            f"- Rủi ro cấu trúc: {act['risk_label']}",
             f"- Xu hướng: {act['trend_text']}",
             f"- Đội gom: {act['team_text']}",
             f"- Hành động: {act['action_emoji']} {act['action_text']}",
@@ -2229,7 +2324,7 @@ def action_conclusion_lines(item, style="export", cfg=None):
         ]
     return [
         "KẾT LUẬN HÀNH ĐỘNG:",
-        f"  - Rủi ro: {act['risk_label']}",
+        f"  - Rủi ro cấu trúc: {act['risk_label']}",
         f"  - Xu hướng: {act['trend_text']}",
         f"  - Đội gom: {act['team_text']}",
         f"  - Hành động: {act['action_emoji']} {act['action_text']}",
@@ -2554,6 +2649,29 @@ UNKNOWN_LABELS = {
 }
 
 
+def _incomplete_warning_advice(results):
+    """v1.4.5: dòng hướng dẫn trong cảnh báo CHƯA ĐỦ. Chỉ khuyên tăng MAX_PAGES khi có lần quét bị cắt ở
+    MAX_PAGES; nếu chỉ lệch số liệu (oversupply/undersupply) hoặc dừng sớm thì khuyên quét lại sau vài phút."""
+    reasons = []
+    for r in results:
+        if r.get("first_scan"):
+            if not r.get("complete"):
+                reasons.append(r.get("incomplete_reason"))
+            continue
+        if not r.get("cur_complete", True):
+            reasons.append(r.get("cur_incomplete_reason"))
+        if not r.get("prev_complete", True):
+            reasons.append(r.get("prev_incomplete_reason"))
+    parts = [p for x in reasons for p in str(x or "").split(",") if p]
+    out = []
+    if "max_pages" in parts or not parts:
+        out.append("  Để quét đủ token lớn, tăng MAX_PAGES trong .env (xem README, ví dụ EXAMPLE ≈ 51 trang).")
+    if any(p != "max_pages" for p in parts):
+        out.append("  Nếu số liệu lệch (ví dụ tổng số dư holder vượt tổng cung), quét lại sau vài phút; "
+                   "tăng MAX_PAGES không sửa được lỗi lệch này.")
+    return out
+
+
 def _any_incomplete(results):
     return any(not r.get("cur_complete") or not r.get("prev_complete") for r in results)
 
@@ -2619,7 +2737,7 @@ def render_export(results, stamp):
               for r in results if r.get("cur_incomplete_reason")],
             *(["  Tổng số dư holder lớn hơn tổng cung: các % trong báo cáo có thể bị thổi phồng."]
               if any("oversupply" in str(r.get("cur_incomplete_reason") or "") for r in results) else []),
-            "  Để quét đủ token lớn, tăng MAX_PAGES trong .env (xem README, ví dụ EXAMPLE ≈ 51 trang).",
+            *_incomplete_warning_advice(results),
             "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
             "",
         ]

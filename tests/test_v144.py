@@ -126,7 +126,7 @@ def _base_item(
 
 
 def test_version_is_144():
-    assert ht.VERSION == "1.4.4"
+    assert ht.VERSION == "1.4.5"
 
 
 def test_first_scan_complete_and_data_ok_false():
@@ -155,9 +155,9 @@ def test_first_scan_complete_and_data_ok_false():
 
     item_exp = dict(item, groups=None, insights={"final_verdict": {"level": "vang", "added_yellow": ["x"], "line_ref": "🟡 Vàng: thiếu dữ liệu. (tham khảo)"}}, action=act)
     out = ht.render_first_scan_export([item_exp], "2026-12-23 22:58:24")
-    assert "holder-tracker v1.4.4" in out
+    assert "holder-tracker v1.4.5" in out
     assert "KẾT LUẬN HÀNH ĐỘNG:" in out
-    assert "Rủi ro: 🟡 Vàng" in out
+    assert "Rủi ro cấu trúc: 🟡 Vàng" in out
     assert "Chỉ để tham khảo, không phải tín hiệu mua/bán." in out
 
 
@@ -247,7 +247,7 @@ def test_b1_big_wallet_sold_out_single_vs_multiple():
     assert "Một ví lớn" in act1["trend_text"]
     assert "hạng #12" in act1["trend_text"]
     assert "đã bán sạch -1.02% supply" in act1["trend_text"]
-    assert act1["action_text"] == "Nếu đang cầm: nên thoát hoặc giảm hàng. Không vào."
+    assert act1["action_text"].startswith("Nếu đang cầm: nên thoát hoặc giảm hàng. Không vào.")
 
     seller2 = {
         "wallet": _w(11), "prev_pct": 3.60, "cur_pct": 0.03, "diff_pct": -3.57,
@@ -384,8 +384,9 @@ def test_green_action_blocked_by_red_risk_verdict():
     act = ht.compute_action_conclusion(item)
     assert act["trend_code"] == "gom"
     assert act["team_code"] == "manh"
-    assert act["action_code"] == "chua_vao"
-    assert act["action_color"] == "vang"
+    # v1.4.5: rủi ro cấu trúc Đỏ -> hành động 🔴 KHÔNG VÀO (trước đây 🟡 CHƯA NÊN VÀO)
+    assert act["action_code"] == "khong_vao"
+    assert act["action_color"] == "do"
     assert "Đỏ" in act["action_text"]
     assert act["risk_label"] == "🔴 Đỏ"
 
@@ -419,7 +420,7 @@ def test_no_accum_no_dump_keeps_green_risk_with_yellow_action_and_placements():
     exp_lines = exp.splitlines()
     idx_q = next(i for i, l in enumerate(exp_lines) if l.startswith("KẾT LUẬN NHANH:"))
     assert exp_lines[idx_q + 1] == "KẾT LUẬN HÀNH ĐỘNG:"
-    assert "Rủi ro: 🟢 Xanh" in exp_lines[idx_q + 2]
+    assert "Rủi ro cấu trúc: 🟢 Xanh" in exp_lines[idx_q + 2]
     assert "Hành động: 🟡 CHƯA NÊN VÀO" in exp_lines[idx_q + 5]
 
     # Console placement: right under 📊 <coin>:
@@ -427,14 +428,14 @@ def test_no_accum_no_dump_keeps_green_risk_with_yellow_action_and_placements():
     con_lines = con.splitlines()
     idx_c = next(i for i, l in enumerate(con_lines) if l.startswith("📊 TST:"))
     assert con_lines[idx_c + 1] == "   KẾT LUẬN HÀNH ĐỘNG:"
-    assert "Rủi ro: 🟢 Xanh" in con_lines[idx_c + 2]
+    assert "Rủi ro cấu trúc: 🟢 Xanh" in con_lines[idx_c + 2]
 
     # Telegram placement: right under == TST (...) ==
     tg = ht.build_telegram_text([item_exp])
     tg_lines = tg.splitlines()
     idx_t = next(i for i, l in enumerate(tg_lines) if l.startswith("== TST "))
     assert tg_lines[idx_t + 1] == "KẾT LUẬN HÀNH ĐỘNG:"
-    assert "- Rủi ro: 🟢 Xanh" in tg_lines[idx_t + 2]
+    assert "- Rủi ro cấu trúc: 🟢 Xanh" in tg_lines[idx_t + 2]
 
 
 def test_data_ok_false_with_pair_does_not_say_khong_co_doi_gom():

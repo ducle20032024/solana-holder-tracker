@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.4.5
+- Rủi ro cấu trúc 🔴 Đỏ: khi xu hướng là `KHÔNG THẤY GOM, KHÔNG THẤY XẢ` (như NUB) hoặc `ĐANG ĐƯỢC GOM`, hành động thành
+  `🔴 KHÔNG VÀO` kèm lý do rủi ro Đỏ, không còn `🟡 CHƯA NÊN VÀO`. Khi thiếu dữ liệu (lần quét đầu, ảnh chưa đủ, short_pair)
+  vẫn `🟡 Tiếp tục quan sát`, có thêm `(lưu ý: rủi ro cấu trúc đang 🔴 Đỏ)`.
+- Chặn mua đuổi: trong `ĐANG ĐƯỢC GOM`, nếu giá khoảng mới nhất tăng > 15%, hoặc giá cả cửa sổ tăng > 25% mà khoảng mới nhất
+  vẫn tăng (> 0%), thì không ra `🟢 CÓ THỂ CÂN NHẮC VÀO` mà hạ xuống `🟡 CHƯA NÊN VÀO` và ghi mức tăng giá vào dòng Hành động
+  (`giá đã tăng mạnh (...), chờ chỉnh để tránh mua đuổi`). Nếu đã vàng vì lý do khác thì vẫn thêm lý do giá này.
+- `movement()`: ví/nhóm đang "gom" nhưng số dư hiện tại <= 50% đỉnh cửa sổ thì không còn là "đang gom": khoảng mới nhất
+  giảm (`last < 0`) thì xếp "xa" (vd PENGUIN `BmDY` 0.61 -> 5.11 -> 0.85 -> 0.75, khoảng mới nhất -0.097%); khoảng mới nhất
+  đứng yên (`last == 0`) thì xếp "yen"; khoảng mới nhất tăng (`last > 0`, đang mua lại) thì vẫn "gom".
+  Nhịp chỉnh nhẹ (vd 1.0 -> 2.0 -> 1.9) vẫn "gom".
+- Dòng Đội gom: "bên GMGN ghi khác" thành "bên nhãn GMGN cả đời coin ghi khác"; đội >= 2 bên ghi thêm "bên lớn nhất X%";
+  nếu bên lớn nhất là 1 ví đơn lẻ chiếm >= 70% đội thì đội gom tối đa "trung bình" và ghi "1 ví đơn lẻ chiếm Y% đội".
+- Khối KẾT LUẬN HÀNH ĐỘNG ghi `Rủi ro cấu trúc:` thay cho `Rủi ro:`. Khi chỉ 1 ví lớn bán >= 1.0% làm hành động đỏ mà rủi ro
+  cấu trúc không Đỏ, dòng Hành động giải thích thêm. Màu rủi ro Đỏ/Vàng/Xanh không đổi.
+- `_usd_signed`: số rất nhỏ không còn in `+$0.`; in `+<$0.01` / `-<$0.01`. Lời/lỗ đã chốt GMGN dưới 1 USD không còn được
+  gắn "có lịch sử lời" / "lịch sử lỗ" / "(lời)" / "(lỗ)".
+- Chữ "số dư ví thường giảm ròng": chỉ dùng khi giảm quá 0.15% supply (vd NUB cả cửa sổ -0.10% không còn gọi là giảm ròng).
+  Chỉ đổi chữ, không đổi `accum_ok` hay màu rủi ro.
+- Dữ liệu CHƯA ĐỦ: chỉ khuyên tăng `MAX_PAGES` khi bị cắt ở MAX_PAGES; nếu lệch số liệu (oversupply/undersupply) thì khuyên
+  quét lại sau vài phút. Áp dụng cho dòng Hành động khi thiếu dữ liệu và dòng hướng dẫn trong cảnh báo file WALLETS.
+
 ## 1.4.4
 - Thêm khối **KẾT LUẬN HÀNH ĐỘNG** ở đầu mỗi coin trên console (ngay dưới dòng `📊 <coin>:`), trong file `WALLETS`
   và `FIRST_SCAN` (ngay dưới `KẾT LUẬN NHANH`), và trên Telegram:
