@@ -607,7 +607,7 @@ def test_default_config_never_points_at_real_data_in_tests():
 
 
 def test_version():
-    assert ht.VERSION == "1.4.4"
+    assert ht.VERSION == "1.4.5"
 
 
 # ---------- ví dev ngoài top-K, gom/xả giả, Helius thất bại ----------

@@ -554,12 +554,24 @@ def movement(members, snaps, supply, cfg):
     status = "gom" if net >= th else ("xa" if net <= -th else "yen")
     if status == "yen" and abs(last) >= th:  # cả chuỗi đứng yên nhưng khoảng mới nhất có biến động
         status = "gom" if last > 0 else "xa"
+    # v1.4.5 (review 6b40cc8): ví/nhóm đã rơi >= 50% từ đỉnh cửa sổ thì không còn là "đang gom" dù tổng cả cửa sổ
+    # còn dương: khoảng mới nhất giảm (last < 0) -> "xa" (vd PENGUIN BmDY 0.61 -> 5.11 -> 0.85 -> 0.75,
+    # last -0.097%); đứng yên (last == 0) -> "yen"; khoảng mới nhất tăng (last > 0) -> giữ "gom" (đang mua lại).
+    peak = max(pct)
+    if status == "gom" and peak > 0 and pct[-1] <= 0.5 * peak:
+        if last < 0:
+            status = "xa"
+        elif last == 0:
+            status = "yen"
     return {"series_pct": pct, "net_pct": net, "last_pct": last, "status": status}
 
 
 # ============================================================
 # 3. Lịch sử nhóm (bản nhẹ)
 # ============================================================
+PROFIT_MIN_USD = 1.0   # v1.4.5: lời/lỗ đã chốt GMGN phải từ 1 USD trở lên mới gọi là lời/lỗ (chỉ nhãn hiển thị)
+
+
 def classify_wallet(st, cfg):
     """Một ví theo số liệu GMGN 30 ngày -> 'loi' | 'xa_nhanh' | 'lo' | 'trung_tinh' | None (chưa đủ dữ liệu)."""
     if not st:
@@ -572,9 +584,9 @@ def classify_wallet(st, cfg):
     if (hold is not None and hold < cfg.track_fast_flip_seconds and sells >= buys
             and buys + sells >= cfg.track_min_trades):
         return "xa_nhanh"
-    if wr is not None and wr >= cfg.track_good_winrate and (prof or 0) > 0:
+    if wr is not None and wr >= cfg.track_good_winrate and (prof or 0) >= PROFIT_MIN_USD:
         return "loi"
-    if wr is not None and wr < cfg.track_bad_winrate and (prof or 0) < 0:
+    if wr is not None and wr < cfg.track_bad_winrate and (prof or 0) <= -PROFIT_MIN_USD:
         return "lo"
     return "trung_tinh"
 
@@ -648,9 +660,9 @@ def track_record(group, balances, wallet_stats, local, dev_wallets, cfg):
         pw = per_wallet_history(members, balances, wallet_stats, cfg)
         pr = pw.get("profits") or []
         if pw.get("missing_wr") and pr:
-            if all(x > 0 for x in pr) and sum(pr) > 0:
+            if all(x > -PROFIT_MIN_USD for x in pr) and any(x >= PROFIT_MIN_USD for x in pr):
                 display = "tiem_nang"
-            elif all(x <= 0 for x in pr) and sum(pr) < 0:
+            elif all(x < PROFIT_MIN_USD for x in pr) and any(x <= -PROFIT_MIN_USD for x in pr):
                 display = "lo"
     # r7: chữ hiển thị tính MỘT lần; nhóm/ví "lẫn lộn" nói bên nào lớn hơn nếu so được.
     # r11: status "chua_du" vì ví ít giao dịch trong 30 ngày và GMGN không có tỷ lệ thắng, nhưng GMGN vẫn có
@@ -662,11 +674,13 @@ def track_record(group, balances, wallet_stats, local, dev_wallets, cfg):
         pr = [st["realized_profit_30d"] for w in picked
               if (st := wallet_stats.get(w)) and st.get("winrate") is None
               and st.get("realized_profit_30d") is not None]
-        if any(x != 0 for x in pr):
+        # v1.4.5: lời/lỗ đã chốt dưới 1 USD (vd 2.8e-9) không được coi là "có lịch sử lời"/"lịch sử lỗ".
+        sig = [x for x in pr if abs(x) >= PROFIT_MIN_USD]
+        if sig:
             few_trades_basis = True
-            if all(x >= 0 for x in pr):
+            if all(x > 0 for x in sig):
                 display = "tiem_nang"
-            elif all(x <= 0 for x in pr):
+            elif all(x < 0 for x in sig):
                 display = "lo"
             else:
                 display = "trung_tinh"
@@ -683,7 +697,8 @@ def lean_label(profits):
     """'lịch sử nghiêng về lời/lỗ' khi tổng lời và tổng lỗ (theo lời/lỗ đã chốt từng ví) khác nhau;
     None khi bằng nhau hoặc không so được."""
     pr = [x for x in (profits or []) if x is not None]
-    win, loss = sum(x for x in pr if x > 0), -sum(x for x in pr if x < 0)
+    win = sum(x for x in pr if x >= PROFIT_MIN_USD)
+    loss = -sum(x for x in pr if x <= -PROFIT_MIN_USD)
     if not pr or not (win or loss) or win == loss:
         return None
     return "lịch sử nghiêng về lời" if win > loss else "lịch sử nghiêng về lỗ"
@@ -915,7 +930,7 @@ def layers_text(g):
         return ""
     a = "Nhóm/ví lớn đang gom: " + ("; ".join(parts) if parts else "không thấy")
     if nets:
-        neg = any((x or {}).get("net_pct") is not None and x["net_pct"] < 0 for x in (w, last))
+        neg = any(ht.ord_net_down((x or {}).get("net_pct")) for x in (w, last))
         a += ". Số dư ví thường " + ("giảm ròng" if neg else "không giảm ròng") + " (" + "; ".join(nets) + " supply)"
     return a
 
@@ -1482,6 +1497,9 @@ def _usd_signed(x):
         txt = f"{abs(x):,.2f}"
         if float(txt.replace(",", "")) == 0:
             txt = f"{abs(x):,.4f}".rstrip("0")
+        txt = txt.rstrip(".")
+        if float(txt.replace(",", "") or 0) == 0:
+            return ("+" if x > 0 else "-") + "<$0.01"
         return ("+" if x > 0 else "-") + "$" + txt
     return ("+" if x > 0 else "-" if x < 0 else "") + "$" + f"{abs(x):,.0f}"
 
@@ -1503,7 +1521,7 @@ def per_wallet_history(members, bal, stats, cfg):
             missing_wr = True
             if prof is not None:
                 judged.append(prof)
-                txt += " (lời)" if prof > 0 else " (lỗ)" if prof < 0 else ""
+                txt += " (lời)" if prof >= PROFIT_MIN_USD else " (lỗ)" if prof <= -PROFIT_MIN_USD else ""
         elif prof is not None:
             judged.append(prof if classify_wallet(st, cfg) == "loi" else (prof if prof < 0 else 0))
         items.append(txt)
@@ -1803,7 +1821,8 @@ def group_potential_sentence(e):
         return head + "chưa đánh giá được tiềm năng (" + "; ".join(bits) + ")."
     if st == "trung_tinh":
         pr = [x for x in ((e.get("per_wallet") or {}).get("profits") or []) if x is not None]
-        win, loss = sum(x for x in pr if x > 0), -sum(x for x in pr if x < 0)
+        win = sum(x for x in pr if x >= PROFIT_MIN_USD)
+        loss = -sum(x for x in pr if x <= -PROFIT_MIN_USD)
         if pr and (win or loss):
             base = p.get("label") or TRACK_TEXT[st]
             if base.startswith("lịch sử nghiêng"):
@@ -1888,7 +1907,7 @@ def overall_trend_sentence(g):
     t = "Xu hướng chung (theo kết luận): "
     t += ("nhóm/ví lớn đang gom (" + ", ".join(big) + ")") if big else "không thấy nhóm/ví lớn đang gom"
     if nets:
-        neg = any((x or {}).get("net_pct") is not None and x["net_pct"] < 0 for x in (w, last))
+        neg = any(ht.ord_net_down((x or {}).get("net_pct")) for x in (w, last))
         t += "; số dư ví thường " + ("giảm ròng" if neg else "không giảm ròng") + " (" + "; ".join(nets) + " supply)"
         if big and neg:
             t += "; hai lớp đi ngược nhau"
