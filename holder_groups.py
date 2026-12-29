@@ -37,7 +37,7 @@ BUNDLE_TAGS = frozenset({"bundler", "sniper"})
 
 LEVEL_TEXT = {"do": "🔴 Đỏ", "vang": "🟡 Vàng", "xanh": "🟢 Chưa thấy cờ đỏ"}
 MSG_REF = "(tham khảo, không phải tín hiệu mua)"
-MOVE_TEXT = {"gom": "đang gom", "xa": "đang xả", "yen": "gần như đứng yên", None: "chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so)"}
+MOVE_TEXT = {"gom": "đang gom", "chuyen": "nghi nhận chuyển ví, không tính là gom", "xa": "đang xả", "yen": "gần như đứng yên", None: "chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so)"}
 KIND_TEXT = {"dev": "nhóm dev/team", "bundle": "nhóm bundle/sniper (vào cùng lúc)", "funder": "nhóm cùng nguồn tiền"}
 TRACK_TEXT = {"tiem_nang": "có lịch sử lời", "chuyen_xa": "có dấu hiệu chuyên xả", "lo": "lịch sử lỗ",
               "trung_tinh": "lịch sử lẫn lộn", "chua_du": "chưa đủ dữ liệu"}
@@ -907,7 +907,8 @@ def layers_text(g):
     parts = []
     gs = [x for x in g["groups"] if x["move"]["status"] == "gom"]
     if gs:
-        parts.append(f"{len(gs)} nhóm cùng chủ đang gom (cầm " + ", ".join(f"{x['pct']:.2f}%" for x in gs[:4])
+        parts.append(f"{len(gs)} nhóm cùng chủ đang gom (cầm " + ", ".join(
+            f"{x.get('accum_pct_without_transfers', x['pct']):.2f}%" for x in gs[:4])
                      + (", …" if len(gs) > 4 else "") + ")")
     fa = g.get("flow_analysis") or {}
     solo = [e for e in fa.get("accum", []) if e["kind"] == "wallet"]
@@ -1147,8 +1148,16 @@ def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, co
     # Ví thật trong top không thuộc nhóm nào (kể cả ví dev/bundle đứng riêng) đều được gắn nhãn.
     solo = [w for w in top_now if w not in grouped]
     solo_kind = {w: ("Ví bundle/sniper" if w in bundle else "Ví dev") for w in solo if w in db}
+    # v1.4.6 review: cùng cách ghép ví với analyze_trend; ví nhận nghi chuyển không tính là gom trong cả cửa sổ.
+    window_transfers = []
+    if len(snaps) >= 2:
+        tex = set(exclusions or ())
+        for sn in snaps:
+            tex.update(sn.get("excluded_owners", []))
+        window_transfers = ht.transfers_across_window(
+            ht.ordinary_view(snaps, tex, supply, cfg.suspect_pct), supply)
     fa = analyze_flow({"groups": groups}, cfg, cur, flow, len(flow), solo, snaps, _lookup, local, dev_wallets,
-                      solo_kind, history=[sn for _, sn in entries])
+                      solo_kind, history=[sn for _, sn in entries], transfers=window_transfers)
     # v1.4.3 r12: hai lần quét ĐỦ sát nhau (< CHAIN_MIN_GAP_HOURS) và chưa có cặp cách đủ xa -> gom/xả và tiềm năng
     # theo nhãn GMGN như lần quét đầu, không kết luận theo so sánh số dư của khoảng ngắn.
     sp_secs, sp = _short_pair_seconds(entries, cfg)
@@ -1158,6 +1167,8 @@ def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, co
     if fa["short_pair"]:
         _use_gmgn_basis_for_short_pair(fa, fa["stats"], local, dev_wallets, cfg, cur, history=[sn for _, sn in entries],
                                        flow=flow)
+    for e in fa["entities"]:
+        e.pop("_transfer_ctx", None)
     if not data_ok and not groups:
         # r21: thiếu dữ liệu nguồn tiền / bundle và không gộp được nhóm nào -> không gọi ví đứng riêng là
         # "độc lập" (chưa xét được nhóm). Nếu vẫn gộp được nhóm (ví dụ từ danh sách GMGN đã lưu) thì giữ chữ cũ.
@@ -1213,7 +1224,7 @@ def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, co
         "bundle_first_seconds": cfg.bundle_first_seconds, "bundle_min_hold_pct": cfg.bundle_min_hold_pct,
         "devbundle_count": sum(1 for w in db if bal_now.get(w, 0) > 0), "devbundle_pct": pc(db),
         "devbundle_move": movement(sorted(db), snaps, supply, cfg),
-        "independent_move": movement(indep, snaps, supply, cfg),
+        "independent_move": _independent_move(indep, snaps, supply, cfg, window_transfers),
         "creator_exited": len(creator_exited), "creator_count": len(creators),
         "groups": groups, "known_funders": known_funders, "helius_funder_lookups": helius_used,
         "helius_cached_skips": skipped_cached,
@@ -1588,8 +1599,41 @@ def _missing_with_move(missing_txt, move_txt):
     return f"{missing_txt}, {move_txt}"
 
 
+def _independent_move(indep, snaps, supply, cfg, transfers):
+    """Biến động ví độc lập; phần tăng do nghi nhận chuyển không được coi là gom. Không đổi nhánh đang xả."""
+    mv = movement(indep, snaps, supply, cfg)
+    ts = [t for t in transfers if t["to"] in set(indep)]
+    if mv["status"] != "gom" or not ts:
+        return mv
+    adjusted = []
+    for i, sn in enumerate(snaps):
+        hs = dict(sn["holders"])
+        for t in ts:
+            if i < t["index"]:
+                hs[t["to"]] = int(hs.get(t["to"], 0) or 0) + t["raw"]
+        adjusted.append(dict(sn, holders=hs))
+    amv = movement(indep, adjusted, supply, cfg)
+    if amv["status"] == "gom":
+        return mv
+    return dict(mv, status="chuyen")
+
+
+def _trimmed_transfer_entity(e, remaining, cfg, snaps, supply, flow, bal_now):
+    """Nhóm chỉ còn các ví không nghi nhận chuyển, dùng để tính bên gom."""
+    tot, cov = sum_flow(remaining, flow)
+    lab = flow_label(tot) if tot else None
+    if lab is not None:
+        lab["start"] = tot.get("start")
+    if tot and cov < len(remaining):
+        lab = dict(lab or {}, code="chua_du_nhom", text=f"GMGN chỉ có {cov}/{len(remaining)} ví: chưa đủ dữ liệu",
+                   partial_code=(lab or {}).get("code"), start=(tot or {}).get("start"), sold_pct=None)
+    return dict(e, members=list(remaining), pct=ht.pct_of_supply(sum(bal_now.get(w, 0) for w in remaining), supply),
+                move=movement(remaining, snaps, supply, cfg), flow=lab, cov=cov, size=len(remaining),
+                name=e["name"] + " [bỏ ví nghi nhận chuyển]")
+
+
 def analyze_flow(g, cfg, cur, flow, n_rows, indep, snaps, stats_lookup, local, dev_wallets, solo_kind=None,
-                 history=None):
+                 history=None, transfers=None):
     """Gắn nhãn GMGN cho nhóm và ví độc lập, chọn nhóm đang gom, đánh giá tiềm năng, tạo 3 dòng tóm tắt.
     Chỉ để tham khảo: KHÔNG đổi kết luận Đỏ/Vàng/Xanh."""
     bal_now = {w: int(v) for w, v in cur["holders"].items()}
@@ -1631,6 +1675,39 @@ def analyze_flow(g, cfg, cur, flow, n_rows, indep, snaps, stats_lookup, local, d
             e["accum"] = code in FLOW_ACCUM
             e["basis"] = "nhãn GMGN"
         e["agree"] = _agree(e["move"]["status"], code) if has_pair else None
+    destinations = {t["to"] for t in (transfers or [])}
+    if destinations and has_pair:
+        for i, e in enumerate(ents):
+            excluded = [w for w in e["members"] if w in destinations]
+            if not excluded:
+                continue
+            remaining = [w for w in e["members"] if w not in destinations] if e["kind"] == "group" else []
+            trimmed = (_trimmed_transfer_entity(e, remaining, cfg, snaps, supply, flow, bal_now)
+                       if remaining else None)
+            original = dict(e, transfer_excluded=excluded)
+            if trimmed is not None:
+                trimmed["transfer_excluded"] = excluded
+                code = (trimmed["flow"] or {}).get("code")
+                trimmed["accum"] = bool(e["accum"] and trimmed["move"]["status"] == "gom")
+                trimmed["agree"] = _agree(trimmed["move"]["status"], code)
+            if e["accum"]:
+                if trimmed is not None and trimmed["accum"]:
+                    ents[i] = trimmed
+                else:
+                    ents[i] = dict(original, accum=False, move=dict(e["move"], status="chuyen"))
+                    ents[i]["agree"] = _agree("chuyen", (e["flow"] or {}).get("code"))
+            else:
+                ents[i] = original
+            # Giữ dữ liệu gốc chỉ đến khi xử lý xong cặp ngắn (nếu có).
+            ents[i]["_transfer_ctx"] = (original, trimmed)
+            if e["kind"] == "group":
+                gr = g["groups"][e["idx"]]
+                if gr["move"]["status"] == "gom":
+                    if ents[i]["accum"]:
+                        gr["accum_pct_without_transfers"] = ents[i]["pct"]
+                    else:
+                        gr["move"] = dict(gr["move"], status="chuyen")
+
     accum = sorted([e for e in ents if e["accum"]], key=lambda e: (-e["pct"], e["name"]))
     # Tra lịch sử GMGN (v1.4.3 r3): nhóm đang gom -> các nhóm khác -> ví đứng riêng đang gom (theo % cầm)
     # -> phần còn lại. Chung một hạn mức TRACK_MAX_LOOKUPS.
@@ -1676,9 +1753,23 @@ def _flow_line(e, fa):
 def _use_gmgn_basis_for_short_pair(fa, stats, local, dev_wallets, cfg, cur, history, flow):
     """v1.4.3 r12: đặt lại căn cứ gom/xả về nhãn GMGN (như lần quét đầu) khi hai lần quét ĐỦ quá sát nhau.
     Chỉ đổi phần gom/xả + tiềm năng; số dư, biến động nhóm và kết luận Đỏ/Vàng/Xanh giữ nguyên."""
-    for e in fa["entities"]:
-        code = (e["flow"] or {}).get("code")
-        e["accum"] = code in FLOW_ACCUM
+    for i, e in enumerate(fa["entities"]):
+        ctx = e.get("_transfer_ctx")
+        if ctx:
+            original, trimmed = ctx
+            orig_code = (original["flow"] or {}).get("code")
+            if (trimmed is not None and orig_code in FLOW_ACCUM
+                    and (trimmed["flow"] or {}).get("code") in FLOW_ACCUM):
+                e = dict(trimmed, accum=True)
+            else:
+                e = dict(original, accum=False)
+                if original["move"]["status"] == "gom":
+                    e["move"] = dict(original["move"], status="chuyen")
+            e["_transfer_ctx"] = ctx
+            fa["entities"][i] = e
+        else:
+            code = (e["flow"] or {}).get("code")
+            e["accum"] = code in FLOW_ACCUM
         e["basis"] = "nhãn GMGN"
         e["agree"] = None
     fa["has_pair"] = False
@@ -1934,7 +2025,8 @@ def summary3_lines(g):
             if e["kind"] != kind:
                 continue
             if fa["has_pair"]:
-                k = {"gom": "đang gom", "xa": "đang xả", "yen": "đứng yên"}.get(e["move"]["status"], "chưa rõ")
+                k = {"gom": "đang gom", "xa": "đang xả", "yen": "đứng yên",
+                     "chuyen": "nghi nhận chuyển ví"}.get(e["move"]["status"], "chưa rõ")
             else:
                 k = FLOW_TEXT[(e["flow"] or {}).get("code") or "chua_ro"]
             cnt[k] = cnt.get(k, 0) + 1
