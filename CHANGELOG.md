@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.4.6
+- `ĐANG ĐƯỢC GOM`: hạng 1–50 phải tăng ít nhất `group_move_pct` (0.1% supply) ở cả cửa sổ lẫn khoảng mới nhất, cùng ngưỡng
+  với "đang gom" của từng nhóm. Tăng rất nhỏ như AgenC 29/12 (+0.03%) nay là `KHÔNG THẤY GOM, KHÔNG THẤY XẢ`.
+- Nghi chuyển ví: ví thường về 0 trong khi một ví mới giữ ĐÚNG cùng số dư thô (>= 0.05% supply, ghép duy nhất hai chiều)
+  được ghi "nghi chuyển sang ví mới ..." thay cho "ĐÃ BÁN SẠCH", và không tính là ví xả lớn (vd baton 29/12 EJW95C -> E6n4E1
+  0.4619%; Warren 28/12 4GBrJb -> 8xMv 3.07%).
+- Ví nhận nghi chuyển không được tính là ví gom dần, đội gom hay "bên gom" trong cả cửa sổ còn thấy lần chuyển đó;
+  nhóm chứa ví này chỉ tính các ví còn lại. Phần tăng do nghi chuyển ví cũng không dùng làm bằng chứng ĐANG ĐƯỢC GOM.
+- Ví lớn về 0 (>= 1% supply) bị bỏ khỏi danh sách ví xả lớn vì nghi chuyển ví: dòng Xu hướng và Hành động ghi lưu ý
+  theo dõi ví mới ở lượt sau (chỉ thêm chữ, không đổi màu hành động).
+- Dòng Hành động: ví thường giảm chưa quá 0.15% supply ghi "ví thường giảm nhẹ trong vùng nhiễu" thay cho "ví thường giảm"
+  (chỉ chữ, điều kiện không đổi).
+
 ## 1.4.5
 - Rủi ro cấu trúc 🔴 Đỏ: khi xu hướng là `KHÔNG THẤY GOM, KHÔNG THẤY XẢ` (như NUB) hoặc `ĐANG ĐƯỢC GOM`, hành động thành
   `🔴 KHÔNG VÀO` kèm lý do rủi ro Đỏ, không còn `🟡 CHƯA NÊN VÀO`. Khi thiếu dữ liệu (lần quét đầu, ảnh chưa đủ, short_pair)

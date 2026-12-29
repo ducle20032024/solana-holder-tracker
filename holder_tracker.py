@@ -32,7 +32,7 @@ except ImportError:  # pragma: no cover
     load_dotenv = None
 
 BASE_DIR = Path(__file__).resolve().parent
-VERSION = "1.4.5"
+VERSION = "1.4.6"
 
 # ============================================================
 # Cấu hình (đọc từ môi trường / .env)
@@ -1459,7 +1459,7 @@ def analyze_trend(entries, exclusions, cfg=None):
     out = {"chain_names": [n for n, _ in chain], "chain_len": len(chain),
            "min_gap_hours": cfg.chain_min_gap_hours, "enough": len(chain) >= 3,
            "accumulators": [], "groups": [], "bands": [], "window": None, "last": None,
-           "last_big_sellers": [], "last_largest_seller": None,
+           "last_big_sellers": [], "last_largest_seller": None, "possible_transfers": [],
            "dist_warning": False, "dist_status": None, "accum_ok": False, "conclusion": [],
            "price_drop_strong_pct": cfg.price_drop_strong_pct}
     concl = out["conclusion"]
@@ -1512,6 +1512,26 @@ def analyze_trend(entries, exclusions, cfg=None):
                 largest_seller = rec
             if diff_pct <= -ACTION_BIG_SELLER_PCT:
                 sellers.append(rec)
+        # v1.4.6: ví thường về 0 trong khi một ví mới giữ ĐÚNG cùng số dư thô -> nghi chuyển sang ví khác,
+        # không tính là ví xả lớn (baton 29/12: EJW95C về 0, E6n4E1 mới giữ đúng 4,613,217,688,906 đơn vị).
+        transfers = detect_possible_transfers(ords[-2], ords[-1], supply)
+        out["possible_transfers"] = transfers
+        moved = {t["from"] for t in transfers}
+        if moved:
+            sellers = [x for x in sellers if x["wallet"] not in moved]
+            if largest_seller is not None and largest_seller["wallet"] in moved:
+                largest_seller = None
+                for w, prev_raw in ords[-2].items():
+                    cur_raw = ords[-1].get(w, 0)
+                    if cur_raw >= prev_raw or w in moved:
+                        continue
+                    diff_pct = pct(cur_raw - prev_raw)
+                    if largest_seller is None or (diff_pct, w) < (largest_seller["diff_pct"], largest_seller["wallet"]):
+                        largest_seller = {
+                            "wallet": w, "prev_pct": pct(prev_raw), "cur_pct": pct(cur_raw), "diff_pct": diff_pct,
+                            "rank_previous": ranks_prev.get(w), "rank_current": ranks_cur.get(w),
+                            "sold_out": cur_raw == 0, "near_exit": cur_raw > 0 and cur_raw * 100 < prev_raw,
+                        }
         sellers.sort(key=lambda x: (x["diff_pct"], x["wallet"]))
         out["last_big_sellers"] = sellers
         out["last_largest_seller"] = largest_seller
@@ -1541,18 +1561,36 @@ def analyze_trend(entries, exclusions, cfg=None):
     ranks_start = holder_ranks(ords[0])
     members = {b: [w for w, r in ranks_now.items() if b[0] <= r <= b[1]] for b in RANK_BANDS}
     members["above"] = [w for w, r in ranks_now.items() if r > RANK_BANDS[-1][1]]
+    # v1.4.6 review: gom được đánh giá trên cả cửa sổ; ví nhận chuyển nghi ngờ trong cửa sổ không tính là gom.
+    window_transfers = transfers_across_window(ords, supply)
+    transfer_dst = {t["to"] for t in window_transfers}
+    if window_transfers:
+        out["window_transfers"] = window_transfers
     for key in list(RANK_BANDS) + ["above"]:
         series = [sum(o.get(w, 0) for w in members[key]) for o in ords]
         label = f"hạng {key[0]}–{key[1]}" if key != "above" else f"hạng trên {RANK_BANDS[-1][1]}"
-        out["bands"].append({"label": label, "count": len(members[key]), "series_raw": series,
-                             "series_pct": [pct(x) for x in series],
-                             "rising": key != "above" and rose_gradually(series)})
+        band = {"label": label, "count": len(members[key]), "series_raw": series,
+                "series_pct": [pct(x) for x in series],
+                "rising": key != "above" and rose_gradually(series)}
+        member_set = set(members[key])
+        bt = [t for t in window_transfers if t["to"] in member_set]
+        if bt:
+            # Số dư hiển thị giữ nguyên; chỉ khi xét GOM mới bỏ phần tăng do nghi chuyển ví.
+            adjusted = list(series)
+            for t in bt:
+                for i in range(t["index"]):
+                    adjusted[i] += t["raw"]
+            band["accum_series_pct"] = [pct(x) for x in adjusted]
+            band["rising"] = band["rising"] and rose_gradually(adjusted)
+        out["bands"].append(band)
     gone = [sum(v for w, v in o.items() if w not in ranks_now) for o in ords]
     out["gone_series_pct"] = [pct(x) for x in gone]
 
     # ----- Ví gom dần -----
     accs = []
     for w, r in ranks_now.items():
+        if w in transfer_dst:
+            continue
         series = [o.get(w, 0) for o in ords]
         if rose_gradually(series):
             accs.append({"wallet": w, "rank_current": r, "rank_start": ranks_start.get(w),
@@ -1886,12 +1924,54 @@ ACTION_CHASE_LATEST_PCT = 15.0    # v1.4.5: giá khoảng mới nhất tăng > 1
 ACTION_CHASE_WINDOW_PCT = 25.0    # v1.4.5: giá cả cửa sổ tăng > 25% VÀ khoảng mới nhất vẫn tăng (> 0%) -> chờ chỉnh
 ACTION_WHALE_SHARE = 0.70         # v1.4.5: 1 ví đơn lẻ chiếm >= 70% đội gom -> đội gom tối đa "trung bình"
 ORD_NET_DEADZONE_PCT = 0.15       # v1.4.5: số dư ví thường giảm chưa quá 0.15% supply -> không gọi là "giảm ròng" (chỉ chữ)
+TRANSFER_MATCH_MIN_PCT = 0.05     # v1.4.6: ví về 0 và ví mới nhận ĐÚNG cùng số dư thô (>= 0.05% supply) -> nghi chuyển ví
 _RISK_LABELS = {"do": "🔴 Đỏ", "vang": "🟡 Vàng", "xanh": "🟢 Xanh"}
 _ACTION_EMOJIS = {"xanh": "🟢", "vang": "🟡", "do": "🔴"}
 _TEAM_LABELS = {
     "manh": "mạnh", "trung_binh": "trung bình", "yeu": "yếu",
     "khong_co": "không có đội gom", "chua_ro": "chưa rõ",
 }
+
+
+def detect_possible_transfers(prev_ord, cur_ord, supply):
+    """v1.4.6: ghép ví thường đã về 0 với ví mới giữ ĐÚNG cùng số dư thô (chỉ khi ghép là duy nhất hai chiều).
+    Chỉ xét số dư >= TRANSFER_MATCH_MIN_PCT% supply để tránh trùng ngẫu nhiên ở số dư nhỏ. Không gọi mạng."""
+    gone = {}
+    born = {}
+    for w, v in prev_ord.items():
+        if v > 0 and cur_ord.get(w, 0) == 0 and pct_of_supply(v, supply) >= TRANSFER_MATCH_MIN_PCT:
+            gone.setdefault(v, []).append(w)
+    for w, v in cur_ord.items():
+        if v > 0 and prev_ord.get(w, 0) == 0 and pct_of_supply(v, supply) >= TRANSFER_MATCH_MIN_PCT:
+            born.setdefault(v, []).append(w)
+    out = []
+    for v, srcs in gone.items():
+        dsts = born.get(v) or []
+        if len(srcs) == 1 and len(dsts) == 1:
+            out.append({"from": srcs[0], "to": dsts[0], "raw": v, "pct": pct_of_supply(v, supply)})
+    out.sort(key=lambda t: (-t["raw"], t["from"]))
+    return out
+
+
+def transfers_across_window(ords, supply):
+    """v1.4.6: nghi chuyển ví ở mọi khoảng trong cửa sổ; index = ảnh chụp đầu tiên có ví nhận.
+    Chỉ dùng để không tính ví nhận là gom; ghi nhãn và lưu ý vẫn theo khoảng mới nhất."""
+    out = []
+    for i in range(1, len(ords)):
+        for t in detect_possible_transfers(ords[i - 1], ords[i], supply):
+            out.append(dict(t, index=i))
+    return out
+
+
+def big_transfer_notes(trend):
+    """v1.4.6: lưu ý (chỉ chữ) cho ví lớn về 0 bị bỏ khỏi danh sách ví xả lớn vì nghi chuyển ví."""
+    notes = []
+    for t in (trend or {}).get("possible_transfers") or []:
+        change = -float(t.get("pct") or 0.0)
+        if change <= -ACTION_BIG_SELLER_PCT:
+            notes.append(f"1 ví lớn về 0 ({change:+.2f}%) nhưng nghi chuyển sang ví mới {_short_w(t['to'])}, "
+                         "theo dõi ví mới ở lượt sau")
+    return notes
 
 
 def ord_net_down(x):
@@ -2055,6 +2135,12 @@ def compute_action_conclusion(item, cfg=None):
     gap_h = trend.get("min_gap_hours", getattr(cfg, "chain_min_gap_hours", 2.0))
 
     def _pack(t_code, t_label, t_text, tm_code, tm_text, a_code, a_color, a_text, red_br=None, single_sel=False):
+        # v1.4.6 review: chỉ thêm chữ SAU khi đã quyết định; màu và mã hành động không đổi.
+        notes = big_transfer_notes(trend)
+        if notes and t_code != "chua_ro":
+            suffix = "; ".join(notes)
+            t_text = f"{t_text} | lưu ý: {suffix}"
+            a_text = f"{a_text} | lưu ý: {suffix}"
         return {
             "risk_level": risk_level, "risk_label": risk_label,
             "trend_code": t_code, "trend_label": t_label, "trend_text": t_text,
@@ -2238,9 +2324,21 @@ def compute_action_conclusion(item, cfg=None):
                      red_branches, single_sel=False)
 
     # --- (c) ĐANG ĐƯỢC GOM ---
+    # Phần tăng của hạng 1-50 do ví mới nghi nhận chuyển không được dùng làm bằng chứng ĐANG ĐƯỢC GOM.
+    gom_win_d, gom_last_d = top50_win_d, top50_last_d
+    adj_s = (top50 or {}).get("accum_series_pct") or []
+    if len(adj_s) >= 2:
+        gom_win_d, gom_last_d = adj_s[-1] - adj_s[0], adj_s[-1] - adj_s[-2]
     accum = (fa.get("accum") or []) if fa.get("has_pair") else []
-    if (top50_win_d is not None and top50_win_d > 0
-            and top50_last_d is not None and top50_last_d > 0
+    # v1.4.6: hạng 1-50 phải tăng ít nhất group_move_pct (0.1% supply) ở cả cửa sổ lẫn khoảng mới nhất,
+    # cùng ngưỡng với "đang gom" của từng nhóm; tăng +0.03% như AgenC 29/12 không gọi là ĐANG ĐƯỢC GOM.
+    move_th = float(getattr(cfg, "group_move_pct", 0.1))
+    transfer_blocks_gom = bool(
+        len(adj_s) >= 2 and top50_win_d is not None and top50_last_d is not None
+        and top50_win_d >= move_th and top50_last_d >= move_th and len(accum) > 0
+        and not (gom_win_d >= move_th and gom_last_d >= move_th))
+    if (gom_win_d is not None and gom_win_d >= move_th
+            and gom_last_d is not None and gom_last_d >= move_th
             and len(accum) > 0):
         t_txt = f"ĐANG ĐƯỢC GOM ({nums_txt})" if nums_txt else "ĐANG ĐƯỢC GOM"
         if b1_note:
@@ -2280,13 +2378,21 @@ def compute_action_conclusion(item, cfg=None):
                 ord_parts.append(f"cả cửa sổ {ord_win:+.2f}%")
             if ord_last is not None and ord_last < 0 and (chain_len >= 3 or not ord_parts):
                 ord_parts.append(f"khoảng mới nhất {ord_last:+.2f}%")
-            blockers.append(f"ví thường giảm: {', '.join(ord_parts)}" if ord_parts else "thiếu số dư ví thường")
+            # v1.4.6: mức giảm chưa quá vùng chết 0.15% supply thì không gọi là "giảm" (chỉ chữ, điều kiện giữ nguyên)
+            negs = [x for x in (ord_win, ord_last if (chain_len >= 3 or ord_win is None or ord_win >= 0) else None)
+                    if x is not None and x < 0]
+            word = "ví thường giảm" if any(ord_net_down(x) for x in negs) else "ví thường giảm nhẹ trong vùng nhiễu"
+            blockers.append(f"{word}: {', '.join(ord_parts)}" if ord_parts else "thiếu số dư ví thường")
         if chase:
             blockers.append(chase_txt)
         return _pack("gom", "ĐANG ĐƯỢC GOM", t_txt, team_code, team_txt,
                      "chua_vao", "vang", f"CHƯA NÊN VÀO ({'; '.join(blockers)})")
 
     # --- (d) KHÔNG THẤY GOM, KHÔNG THẤY XẢ ---
+    if transfer_blocks_gom:
+        extra = (f"bỏ phần nghi chuyển ví thì hạng 1–50 cả cửa sổ {gom_win_d:+.2f}%, "
+                 f"khoảng mới nhất {gom_last_d:+.2f}%")
+        nums_txt = f"{nums_txt}; {extra}" if nums_txt else extra
     t_txt = f"KHÔNG THẤY GOM, KHÔNG THẤY XẢ ({nums_txt})" if nums_txt else "KHÔNG THẤY GOM, KHÔNG THẤY XẢ"
     if b1_note:
         t_txt = (f"KHÔNG THẤY GOM, KHÔNG THẤY XẢ ({nums_txt}; {b1_note})" if nums_txt
@@ -2612,10 +2718,22 @@ def _row_amount_decimals(w, dec=None):
     return nd
 
 
-def _fmt_row_lines(w, symbol, verb, dec=None):
+def _transfer_tags(trend):
+    """v1.4.6: {ví: nhãn} cho các cặp nghi chuyển ví (ví về 0 -> ví mới giữ đúng cùng số dư)."""
+    tags = {}
+    for t in (trend or {}).get("possible_transfers") or []:
+        tags[t["from"]] = f"  [VỀ 0 - NGHI CHUYỂN SANG VÍ MỚI {_short_w(t['to'])}, đúng cùng số dư, không tính là xả]"
+        tags[t["to"]] = f"  [VÍ MỚI - NGHI NHẬN CHUYỂN TỪ {_short_w(t['from'])}, đúng cùng số dư]"
+    return tags
+
+
+def _fmt_row_lines(w, symbol, verb, dec=None, transfer_tags=None):
     notes = f"  [{'; '.join(w['notes'])}]" if w["notes"] else ""
     tag_new = "  🔥 [VÍ MỚI - lần đầu xuất hiện trong dữ liệu ĐỦ]" if w["status"] == "moi" else ""
     tag_out = "  [ĐÃ BÁN SẠCH]" if w["status"] == "thoat" else ""
+    ttag = (transfer_tags or {}).get(w["wallet"])
+    if ttag:
+        tag_new, tag_out = "", ttag
     if w.get("near_exit"):
         tag_out = f"  [GẦN NHƯ BÁN SẠCH - còn {fmt_pct(w['remaining_pct'])} số dư cũ]"
     nd = _row_amount_decimals(w, dec)   # r15
@@ -2773,15 +2891,16 @@ def render_export(results, stamp):
             lines += ["  (không xếp hạng vì dữ liệu chưa đủ — xem mục KHÔNG RÕ)", ""]
         elif not item["top_accumulating"]:
             lines += ["  (không có)", ""]
+        tt = _transfer_tags(item.get("trend"))
         for w in item["top_accumulating"]:
-            lines += _fmt_row_lines(w, symbol, verb_up, item.get("decimals"))
+            lines += _fmt_row_lines(w, symbol, verb_up, item.get("decimals"), tt)
         lines.append(title_down)
         if not item.get("cur_complete") or not item.get("prev_complete"):
             lines += ["  (không xếp hạng vì dữ liệu chưa đủ — xem mục KHÔNG RÕ)", ""]
         elif not item["top_distributing"]:
             lines += ["  (không có)", ""]
         for w in item["top_distributing"]:
-            lines += _fmt_row_lines(w, symbol, verb_down, item.get("decimals"))
+            lines += _fmt_row_lines(w, symbol, verb_down, item.get("decimals"), tt)
         if item.get("suspects"):
             lines += [
                 f"  [NGHI POOL/CEX/PDA - {item['suspect_count']} ví, KHÔNG xếp hạng gom/xả] "
@@ -3077,7 +3196,8 @@ def build_console_summary(results, top=3):
         for title, rows in ((labels[0], r.get("top_accumulating", [])[:top]),
                             (labels[1], r.get("top_distributing", [])[:top])):
             for w in rows:
-                lines.append(f"   {title}: {w['wallet'][:6]}...{w['wallet'][-4:]} "
+                ct = " (nghi chuyển ví)" if w["wallet"] in _transfer_tags(r.get("trend")) else ""   # v1.4.6
+                lines.append(f"   {title}: {w['wallet'][:6]}...{w['wallet'][-4:]}{ct} "
                              f"{fmt_signed_pct_change(w['pct_supply_diff'])}% supply")
         if r.get("suspect_count"):
             lines.append(f"   ({r['suspect_count']} ví nghi pool/CEX được tách riêng trong file)")
@@ -3106,6 +3226,9 @@ def build_telegram_text(results):
             for w in rows:
                 note = f" [{'; '.join(w['notes'])}]" if w["notes"] else ""
                 new = " (mới)" if w["status"] == "moi" else ""
+                ct = _transfer_tags(r.get("trend")).get(w["wallet"])
+                if ct:
+                    new = " (nghi chuyển ví)"
                 lines.append(f"{title}: {w['wallet']}{new} {fmt_signed_pct_change(w['pct_supply_diff'])}% supply{note}")
         if r["unknown_count"]:
             lines.append(f"({r['unknown_count']} ví không rõ vì dữ liệu chưa đủ)")
