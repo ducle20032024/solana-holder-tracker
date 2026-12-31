@@ -826,6 +826,17 @@ def verdict(g, cfg, dist_warning=False, net_pct=None):
                       f"top 10 ví thật cầm {t10:.1f}%, dev {dev:.1f}%, bundle {bun:.1f}%")
     if level != "xanh":
         reason = reason[0].upper() + reason[1:]
+    # v1.4.7: lý do này dùng net_pct = min(cả cửa sổ, khoảng mới nhất). Nếu cả cửa sổ KHÔNG giảm mà chỉ khoảng mới nhất
+    # giảm, hoặc mức giảm chưa quá vùng nhiễu 0.15% supply, thì không nói "giảm ròng theo cả cửa sổ" (baton 31/12:
+    # cả cửa sổ +1.01%, khoảng mới nhất -0.07%, mà câu sau lại ghi "không giảm ròng"). Chỉ đổi chữ, mức không đổi.
+    if "số dư ví thường giảm ròng theo cả cửa sổ" in reason:
+        _fix = _window_phrase_fix(g)
+        if _fix:
+            _old = "số dư ví thường giảm ròng theo cả cửa sổ"
+            reason = reason.replace(_old, _fix, 1)
+            # Giữ danh sách lý do trả về nhất quán với câu kết luận; chỉ đổi chữ.
+            red = [x.replace(_old, _fix, 1) for x in red]
+            yellow = [x.replace(_old, _fix, 1) for x in yellow]
     # r19: lý do "Không thấy cờ đỏ, nhưng số dư ví thường giảm ròng theo cả cửa sổ" trong khi khoảng mới nhất tăng
     # -> mở đầu nói cả hai vế kèm ngày giờ. Chỉ đổi chữ; mức Đỏ/Vàng/Xanh không đổi.
     _two = _window_down_latest_up_text(g)
@@ -837,6 +848,45 @@ def verdict(g, cfg, dist_warning=False, net_pct=None):
     line = f"{LEVEL_TEXT[level]}: {reason}."
     return {"level": level, "reason": reason, "line": line, "line_ref": f"{line} {MSG_REF}",
             "red": red, "yellow": yellow}
+
+
+def _wording_pct(x):
+    """v1.4.7: phần trăm có dấu cho các câu mới; giá trị rất nhỏ khác 0 không hiện thành -0.00% / +0.00%."""
+    x = float(x)
+    if x == 0:
+        x = 0.0
+    return ht.fmt_signed_pct_change(x, nd=2)
+
+
+def _window_phrase_fix(g):
+    """v1.4.7: cụm thay cho "số dư ví thường giảm ròng theo cả cửa sổ" khi câu đó sai với số liệu; '' nếu giữ nguyên.
+    - Cả hai mức giảm (nếu có) chưa quá vùng nhiễu ORD_NET_DEADZONE_PCT -> "giảm nhẹ trong vùng nhiễu (...)".
+    - Cả cửa sổ không giảm, hoặc chỉ giảm trong vùng nhiễu, mà khoảng mới nhất giảm quá vùng nhiễu -> nói theo khoảng mới nhất."""
+    if not g or (g.get("flow_analysis") or {}).get("short_pair"):
+        return ""
+    tc = g.get("trend_ctx") or {}
+    w, last = tc.get("window") or {}, tc.get("last") or {}
+    wn, ln = w.get("net_pct"), last.get("net_pct")
+    if wn is None:
+        return ""
+    dz = ht.ORD_NET_DEADZONE_PCT
+    same = last.get("from") == w.get("from") or ln is None
+    negs = [x for x in ((wn,) if same else (wn, ln)) if x is not None and x < 0]
+    if negs and all(x >= -dz for x in negs):
+        if same or ln is None or ln >= 0:
+            return f"số dư ví thường giảm nhẹ trong vùng nhiễu (cả cửa sổ {_wording_pct(wn)}%)"
+        if wn >= 0:
+            return (f"số dư ví thường giảm nhẹ trong vùng nhiễu (khoảng mới nhất {_wording_pct(ln)}%, "
+                    f"cả cửa sổ {_wording_pct(wn)}%)")
+        return (f"số dư ví thường giảm nhẹ trong vùng nhiễu (cả cửa sổ {_wording_pct(wn)}%, "
+                f"khoảng mới nhất {_wording_pct(ln)}%)")
+    if not same and wn >= -dz and ln is not None and ln < -dz:
+        latest = (f"số dư ví thường giảm ròng ở khoảng mới nhất {_short_stamp(last['from'])} -> "
+                  f"{_end_stamp(last['from'], last['to'])} ({_wording_pct(ln)}%)")
+        if wn < 0:
+            return f"{latest}; cả cửa sổ chỉ giảm nhẹ trong vùng nhiễu ({_wording_pct(wn)}%)"
+        return f"{latest}, cả cửa sổ không giảm ({_wording_pct(wn)}%)"
+    return ""
 
 
 def _end_stamp(start, end):

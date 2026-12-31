@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.4.7
+- KẾT LUẬN NHANH: lý do Vàng "không thấy cờ đỏ, nhưng số dư ví thường giảm ròng theo cả cửa sổ" dùng mức nhỏ nhất của cả cửa sổ và khoảng mới nhất.
+  Khi cả cửa sổ không giảm mà chỉ khoảng mới nhất giảm, hoặc mức giảm chưa quá vùng nhiễu 0.15% supply, câu này nói sai
+  (baton 31/12: cả cửa sổ +1.01%, khoảng mới nhất -0.07%, câu sau lại ghi "không giảm ròng"). Nay ghi
+  "giảm nhẹ trong vùng nhiễu (...)" hoặc "giảm ròng ở khoảng mới nhất ...". Nếu khoảng mới nhất giảm quá 0.15% supply,
+  ghi "cả cửa sổ không giảm (...)" khi cả cửa sổ từ 0 trở lên, hoặc "cả cửa sổ chỉ giảm nhẹ trong vùng nhiễu (...)"
+  khi cả cửa sổ giảm nhưng chưa quá 0.15%. Giữ câu cũ khi cả cửa sổ giảm quá 0.15%. Danh sách lý do Đỏ/Vàng trả về dùng cùng câu.
+  Các câu mới hiện thêm chữ số thập phân cho giá trị rất nhỏ khác 0, tránh hiện -0.00% hoặc +0.00%.
+  Chỉ đổi chữ, mức Đỏ/Vàng/Xanh không đổi.
+- Dòng Hành động khi chặn mua đuổi: nếu khoảng mới nhất không tăng quá 15% mà cả cửa sổ tăng > 25%, ghi
+  "giá cả cửa sổ đã tăng mạnh (+73.20%), khoảng mới nhất +0.87%" thay cho "giá đã tăng mạnh (+0.87% khoảng mới nhất / +73.20% cả cửa sổ)"
+  (baton 31/12). Điều kiện chặn không đổi.
+- Dòng Xu hướng: "hạng 1–50: a -> b" thành "các ví đang ở hạng 1–50: a -> b", vì đây là số dư của các ví đang đứng hạng 1–50
+  ở lần quét này (không xếp hạng lại), không phải tỷ trọng top 50 ở từng lần quét (Punch 31/12: các ví đang ở hạng 1–50
+  31.43% -> 33.33%, nhưng top 50 ví thật 34.89% -> 33.33%). Áp dụng cho cả trường hợp hai lần quét và trường hợp từ ba lần quét trở lên.
+- Thêm test cho các ngưỡng vùng nhiễu và ngưỡng chặn mua đuổi; không thay đổi quyết định, màu sắc hoặc ngưỡng.
+
 ## 1.4.6
 - `ĐANG ĐƯỢC GOM`: hạng 1–50 phải tăng ít nhất `group_move_pct` (0.1% supply) ở cả cửa sổ lẫn khoảng mới nhất, cùng ngưỡng
   với "đang gom" của từng nhóm. Tăng rất nhỏ như AgenC 29/12 (+0.03%) nay là `KHÔNG THẤY GOM, KHÔNG THẤY XẢ`.

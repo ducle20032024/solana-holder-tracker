@@ -32,7 +32,7 @@ except ImportError:  # pragma: no cover
     load_dotenv = None
 
 BASE_DIR = Path(__file__).resolve().parent
-VERSION = "1.4.6"
+VERSION = "1.4.7"
 
 # ============================================================
 # Cấu hình (đọc từ môi trường / .env)
@@ -2028,9 +2028,10 @@ def _fmt_numbers_summary(trend, top50, largest_seller=None):
         win_d = s[-1] - s[0]
         last_d = s[-1] - s[-2]
         if chain_len >= 3:
-            parts.append(f"hạng 1–50: {s[0]:.2f}% -> {s[-1]:.2f}%, cả cửa sổ {win_d:+.2f}%, khoảng mới nhất {last_d:+.2f}%")
+            parts.append(f"các ví đang ở hạng 1–50: {s[0]:.2f}% -> {s[-1]:.2f}%, cả cửa sổ {win_d:+.2f}%, "
+                         f"khoảng mới nhất {last_d:+.2f}%")
         else:
-            parts.append(f"hạng 1–50: {s[0]:.2f}% -> {s[-1]:.2f}%, {last_d:+.2f}%")
+            parts.append(f"các ví đang ở hạng 1–50: {s[0]:.2f}% -> {s[-1]:.2f}%, {last_d:+.2f}%")
     win = (trend or {}).get("window") or {}
     last = (trend or {}).get("last") or {}
     w_net, l_net = win.get("net_pct"), last.get("net_pct")
@@ -2353,8 +2354,15 @@ def compute_action_conclusion(item, cfg=None):
         chase_txt = None
         if chase:
             if chain_len >= 3 and p_win is not None:
-                chase_txt = (f"giá đã tăng mạnh ({p_last:+.2f}% khoảng mới nhất / {p_win:+.2f}% cả cửa sổ), "
-                             "chờ chỉnh để tránh mua đuổi")
+                # v1.4.7: chỉ chữ - khoảng mới nhất không tăng quá 15% thì "tăng mạnh" là của cả cửa sổ (baton 31/12:
+                # +0.87% khoảng mới nhất / +73.20% cả cửa sổ). Điều kiện chặn mua đuổi không đổi.
+                if p_last <= ACTION_CHASE_LATEST_PCT:
+                    chase_txt = (f"giá cả cửa sổ đã tăng mạnh ({fmt_signed_pct_change(p_win, nd=2)}%), "
+                                 f"khoảng mới nhất {fmt_signed_pct_change(p_last, nd=2)}%, "
+                                 "chờ chỉnh để tránh mua đuổi")
+                else:
+                    chase_txt = (f"giá đã tăng mạnh ({p_last:+.2f}% khoảng mới nhất / {p_win:+.2f}% cả cửa sổ), "
+                                 "chờ chỉnh để tránh mua đuổi")
             else:
                 chase_txt = f"giá đã tăng mạnh ({p_last:+.2f}%), chờ chỉnh để tránh mua đuổi"
         if not ok_risk:
