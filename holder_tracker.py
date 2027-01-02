@@ -32,7 +32,7 @@ except ImportError:  # pragma: no cover
     load_dotenv = None
 
 BASE_DIR = Path(__file__).resolve().parent
-VERSION = "1.4.7"
+VERSION = "1.4.8"
 
 # ============================================================
 # Cấu hình (đọc từ môi trường / .env)
@@ -1641,10 +1641,10 @@ def analyze_trend(entries, exclusions, cfg=None):
         elif net_negative:
             # v1.4.3: nói riêng hai lớp thay vì bỏ nhận định gom; ghi cả cửa sổ và khoảng mới nhất kèm ngày.
             nets = [f"cả cửa sổ {pretty_stamp(window['from'])} -> {pretty_stamp(window['to'])}: "
-                    f"{window['net_pct']:+.2f}% supply"]
+                    f"{_disp_pct(window['net_pct'])}% supply"]
             if out["last"] and out["last"]["from"] != window["from"]:
                 nets.append(f"khoảng mới nhất {pretty_stamp(out['last']['from'])} -> {pretty_stamp(out['last']['to'])}: "
-                            f"{out['last']['net_pct']:+.2f}% supply")
+                            f"{_disp_pct(out['last']['net_pct'])}% supply")
             top = out["bands"][0] if out["bands"] else None
             ups = []
             if top and len(top["series_pct"]) >= 2 and top["series_pct"][-1] > top["series_pct"][0]:
@@ -1652,11 +1652,25 @@ def analyze_trend(entries, exclusions, cfg=None):
             if accs:
                 ups.append(f"{len(accs)} ví gom dần")
             if signal:
+                # v1.4.8: chỉ chữ - cả cửa sổ không giảm mà chỉ khoảng mới nhất giảm quá vùng nhiễu -> nói rõ khoảng nào.
+                ord_words = "Số dư ví thường giảm ròng"
+                if (window["net_pct"] >= -ORD_NET_DEADZONE_PCT and out["last"] and out["last"]["from"] != window["from"]
+                        and ord_net_down(out["last"]["net_pct"])):
+                    ord_words = ("Số dư ví thường giảm ròng ở khoảng mới nhất, cả cửa sổ không giảm"
+                                 if window["net_pct"] >= 0 else
+                                 "Số dư ví thường giảm ròng ở khoảng mới nhất, cả cửa sổ chỉ giảm nhẹ trong vùng nhiễu")
                 concl.append("Ví lớn đang gom: " + (", ".join(ups) if ups else "có ví hoặc nhóm hạng tăng số dư")
-                             + ". Số dư ví thường giảm ròng (" + "; ".join(nets) + "), tức phần còn lại đang giảm. "
+                             + ". " + ord_words + " (" + "; ".join(nets) + "), tức phần còn lại đang giảm. "
                              "Hai lớp này đi ngược nhau, cần xem cả hai.")
             else:
-                concl.append("Số dư ví thường giảm ròng (" + "; ".join(nets) + "); chưa thấy ví hoặc nhóm hạng nào "
+                # v1.4.8 review: cùng cách nói theo khoảng như nhánh có gom ở trên (chỉ chữ).
+                ord_words = "Số dư ví thường giảm ròng"
+                if (window["net_pct"] >= -ORD_NET_DEADZONE_PCT and out["last"] and out["last"]["from"] != window["from"]
+                        and ord_net_down(out["last"]["net_pct"])):
+                    ord_words = ("Số dư ví thường giảm ròng ở khoảng mới nhất, cả cửa sổ không giảm"
+                                 if window["net_pct"] >= 0 else
+                                 "Số dư ví thường giảm ròng ở khoảng mới nhất, cả cửa sổ chỉ giảm nhẹ trong vùng nhiễu")
+                concl.append(ord_words + " (" + "; ".join(nets) + "); chưa thấy ví hoặc nhóm hạng nào "
                              "tăng số dư qua ít nhất 2 khoảng.")
         elif not signal:
             concl.append("Chưa thấy ví hoặc nhóm hạng nào tăng số dư qua ít nhất 2 khoảng.")
@@ -2020,6 +2034,17 @@ def _top50_band(trend):
     return None
 
 
+def _disp_pct(x):
+    """v1.4.8: phần trăm có dấu 2 chữ số; giá trị rất nhỏ khác 0 không hiện thành -0.00% / +0.00% (pino 02/01:
+    hạng 1–50 khoảng mới nhất -0.00%). Chỉ đổi hiển thị."""
+    x = float(x)
+    if x == 0:  # kể cả -0.0
+        return "+0.00"
+    if round(abs(x), 2) != 0:
+        return f"{x:+.2f}"
+    return fmt_signed_pct_change(x, nd=2)
+
+
 def _fmt_numbers_summary(trend, top50, largest_seller=None):
     parts = []
     chain_len = (trend or {}).get("chain_len") or 0
@@ -2028,17 +2053,17 @@ def _fmt_numbers_summary(trend, top50, largest_seller=None):
         win_d = s[-1] - s[0]
         last_d = s[-1] - s[-2]
         if chain_len >= 3:
-            parts.append(f"các ví đang ở hạng 1–50: {s[0]:.2f}% -> {s[-1]:.2f}%, cả cửa sổ {win_d:+.2f}%, "
-                         f"khoảng mới nhất {last_d:+.2f}%")
+            parts.append(f"các ví đang ở hạng 1–50: {s[0]:.2f}% -> {s[-1]:.2f}%, cả cửa sổ {_disp_pct(win_d)}%, "
+                         f"khoảng mới nhất {_disp_pct(last_d)}%")
         else:
-            parts.append(f"các ví đang ở hạng 1–50: {s[0]:.2f}% -> {s[-1]:.2f}%, {last_d:+.2f}%")
+            parts.append(f"các ví đang ở hạng 1–50: {s[0]:.2f}% -> {s[-1]:.2f}%, {_disp_pct(last_d)}%")
     win = (trend or {}).get("window") or {}
     last = (trend or {}).get("last") or {}
     w_net, l_net = win.get("net_pct"), last.get("net_pct")
     if chain_len >= 3 and w_net is not None and l_net is not None:
-        parts.append(f"ví thường: cả cửa sổ {w_net:+.2f}%, khoảng mới nhất {l_net:+.2f}%")
+        parts.append(f"ví thường: cả cửa sổ {_disp_pct(w_net)}%, khoảng mới nhất {_disp_pct(l_net)}%")
     elif l_net is not None:
-        parts.append(f"ví thường: {l_net:+.2f}%")
+        parts.append(f"ví thường: {_disp_pct(l_net)}%")
     elif w_net is not None:
         parts.append(f"ví thường: {w_net:+.2f}%")
     p_pct = last.get("price_pct")
@@ -2135,13 +2160,78 @@ def compute_action_conclusion(item, cfg=None):
     risk_label = _RISK_LABELS.get(risk_level, "⚪ Chưa rõ")
     gap_h = trend.get("min_gap_hours", getattr(cfg, "chain_min_gap_hours", 2.0))
 
+    # v1.4.8: gom các giao dịch nghi chuyển ví đáng kể từ nhóm (>= b2) và dev+bundle (>= b3),
+    # xét cả số dư hiện tại, ảnh chụp trước đó (S[-2]) và ảnh chụp ngay trước lúc chuyển (S[idx-1]).
+    grp_th = getattr(cfg, "verdict_yellow_group_pct", 8.0)
+    sig_transfers = []
+    seen_sig = set()
+
+    def _add_sig(st):
+        hops = tuple(st.get("hops") or (st.get("from"), st.get("to")))
+        key = (st.get("from"), hops, round(float(st.get("orig_pct", st.get("pct") or 0.0)), 4))
+        if key in seen_sig:
+            return
+        seen_sig.add(key)
+        sig_transfers.append(st)
+
+    for gr in g.get("groups") or []:
+        mv = gr.get("move") or {}
+        sp = mv.get("series_pct") or []
+        prev_pct = sp[-2] if len(sp) >= 2 else 0.0
+        cur_pct = float(gr.get("pct") or 0.0)
+        for st in mv.get("suspected_transfers") or []:
+            pre_pct = float(st.get("pre_hold_pct") or 0.0)
+            if max(cur_pct, prev_pct, pre_pct) >= grp_th:
+                _add_sig(st)
+
+    db_mv_all = g.get("devbundle_move") or {}
+    db_sp_all = db_mv_all.get("series_pct") or []
+    db_prev_all = db_sp_all[-2] if len(db_sp_all) >= 2 else 0.0
+    db_cur_all = float(g.get("devbundle_pct") or 0.0)
+    for st in db_mv_all.get("suspected_transfers") or []:
+        pre_pct = float(st.get("pre_hold_pct") or 0.0)
+        if max(db_cur_all, db_prev_all, pre_pct) >= ACTION_DEVBUNDLE_MIN_PCT:
+            _add_sig(st)
+
+    def _fmt_sig_transfer(st):
+        hops = st.get("hops") or [st.get("from"), st.get("to")]
+        hops_str = " → ".join(_short_w(x) for x in hops)
+        orig = float(st.get("orig_pct", st.get("pct") or 0.0))
+        if st.get("returned"):
+            return f"nghi chuyển ví: {hops_str}, {orig:.2f}% supply (đã quay về nhóm)"
+        rem = float(st.get("rem_pct", orig))
+        if rem <= 0.0001:
+            return f"nghi chuyển ví: {hops_str}, {orig:.2f}% supply (ví nhận đã bán hết)"
+        if rem < orig - 0.005:
+            return f"nghi chuyển ví: {hops_str}, {orig:.2f}% supply (ví nhận còn {rem:.2f}%)"
+        return f"nghi chuyển ví: {hops_str}, {orig:.2f}% supply; không đủ căn cứ để kết luận đã bán"
+
+    # Tránh lặp cùng một cặp chuyển đã được big_transfer_notes(trend) (>= 1%) ghi
+    big_pairs = {(t.get("from"), t.get("to")) for t in (trend.get("possible_transfers") or [])
+                 if -float(t.get("pct") or 0.0) <= -ACTION_BIG_SELLER_PCT}
+
     def _pack(t_code, t_label, t_text, tm_code, tm_text, a_code, a_color, a_text, red_br=None, single_sel=False):
-        # v1.4.6 review: chỉ thêm chữ SAU khi đã quyết định; màu và mã hành động không đổi.
+        # v1.4.8: áp dụng trần Vàng SAU khi đã chạy hết các nhánh quyết định:
+        # nếu có nghi chuyển ví đáng kể trong cửa sổ, Xanh -> Vàng ("CHƯA NÊN VÀO"), Vàng giữ Vàng, Đỏ giữ Đỏ.
         notes = big_transfer_notes(trend)
         if notes and t_code != "chua_ro":
             suffix = "; ".join(notes)
             t_text = f"{t_text} | lưu ý: {suffix}"
             a_text = f"{a_text} | lưu ý: {suffix}"
+        if sig_transfers:
+            if t_code != "chua_ro" and a_color == "xanh":
+                a_code = "chua_vao"
+                a_color = "vang"
+                a_text = "CHƯA NÊN VÀO (có giao dịch nghi chuyển ví cần theo dõi)"
+                if notes:
+                    a_text = f"{a_text} | lưu ý: {'; '.join(notes)}"
+            sig_notes = [
+                _fmt_sig_transfer(st) for st in sig_transfers
+                if (st.get("from"), st.get("orig_to", st.get("to"))) not in big_pairs
+            ]
+            if sig_notes:
+                sep = "; " if " | lưu ý: " in a_text else " | lưu ý: "
+                a_text = f"{a_text}{sep}{'; '.join(sig_notes)}"
         return {
             "risk_level": risk_level, "risk_label": risk_label,
             "trend_code": t_code, "trend_label": t_label, "trend_text": t_text,
@@ -2247,7 +2337,6 @@ def compute_action_conclusion(item, cfg=None):
         red_reasons.append("; ".join(s_parts))
 
     # b2: nhóm cùng chủ cầm >= 8% (lần trước hoặc lần này) đang xả
-    grp_th = getattr(cfg, "verdict_yellow_group_pct", 8.0)
     dump_groups = []
     for gr in g.get("groups") or []:
         mv = gr.get("move") or {}
@@ -2258,19 +2347,33 @@ def compute_action_conclusion(item, cfg=None):
         cur_pct = float(gr.get("pct") or 0.0)
         if cur_pct >= grp_th or prev_pct >= grp_th:
             dump_groups.append((gr, prev_pct, cur_pct))
-    if dump_groups:
-        red_branches.append("b2_big_group_dump")
-        for gr, pp, cp in dump_groups[:2]:
-            red_reasons.append(f"nhóm cùng chủ ({len(gr.get('members') or [])} ví) đang xả ({pp:.2f}% -> {cp:.2f}% supply)")
 
     # b3: dev+bundle cầm >= 5% (lần trước hoặc lần này) đang xả
     db_mv = g.get("devbundle_move") or {}
     db_sp = db_mv.get("series_pct") or []
     db_prev = db_sp[-2] if len(db_sp) >= 2 else 0.0
     db_cur = float(g.get("devbundle_pct") or 0.0)
-    if db_mv.get("status") == "xa" and (db_cur >= ACTION_DEVBUNDLE_MIN_PCT or db_prev >= ACTION_DEVBUNDLE_MIN_PCT):
+    b3_fired = bool(db_mv.get("status") == "xa" and (db_cur >= ACTION_DEVBUNDLE_MIN_PCT or db_prev >= ACTION_DEVBUNDLE_MIN_PCT))
+    db_mset = set(db_mv.get("mv_members") or ())
+
+    merged_b3 = False
+    if dump_groups:
+        red_branches.append("b2_big_group_dump")
+        for gr, pp, cp in dump_groups[:2]:
+            gr_mset = set((gr.get("move") or {}).get("mv_members") or gr.get("members") or ())
+            if b3_fired and db_mset and gr_mset == db_mset and not merged_b3:
+                merged_b3 = True
+                red_reasons.append(
+                    f"nhóm cùng chủ ({len(gr.get('members') or [])} ví, trùng tập dev+bundle) đang xả "
+                    f"({pp:.2f}% -> {cp:.2f}% supply)")
+            else:
+                red_reasons.append(
+                    f"nhóm cùng chủ ({len(gr.get('members') or [])} ví) đang xả ({pp:.2f}% -> {cp:.2f}% supply)")
+
+    if b3_fired:
         red_branches.append("b3_devbundle_dump")
-        red_reasons.append(f"dev+bundle đang xả ({db_prev:.2f}% -> {db_cur:.2f}% supply)")
+        if not merged_b3:
+            red_reasons.append(f"dev+bundle đang xả ({db_prev:.2f}% -> {db_cur:.2f}% supply)")
 
     # b4: giá tăng >= 5% và số dư ví thường giảm (< 0)
     if trend.get("dist_warning"):
