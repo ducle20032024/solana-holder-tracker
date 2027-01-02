@@ -126,7 +126,7 @@ def _base_item(
 
 
 def test_version_is_144():
-    assert ht.VERSION == "1.4.7"
+    assert ht.VERSION == "1.4.8"
 
 
 def test_first_scan_complete_and_data_ok_false():
@@ -155,7 +155,7 @@ def test_first_scan_complete_and_data_ok_false():
 
     item_exp = dict(item, groups=None, insights={"final_verdict": {"level": "vang", "added_yellow": ["x"], "line_ref": "🟡 Vàng: thiếu dữ liệu. (tham khảo)"}}, action=act)
     out = ht.render_first_scan_export([item_exp], "2026-12-23 22:58:24")
-    assert "holder-tracker v1.4.7" in out
+    assert "holder-tracker v1.4.8" in out
     assert "KẾT LUẬN HÀNH ĐỘNG:" in out
     assert "Rủi ro cấu trúc: 🟡 Vàng" in out
     assert "Chỉ để tham khảo, không phải tín hiệu mua/bán." in out

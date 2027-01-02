@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.4.8
+- Giữ nguyên cách gom nhóm như v1.4.7 (không thêm ví đã thoát vào danh sách gom nhóm, không đổi giới hạn 8 ví/nguồn nạp,
+  không nối thêm nhóm). Ví dev/team (ví tạo token, ví được ví tạo token nạp SOL, ví dev-tracer) từng giữ coin trong cửa sổ
+  so sánh đã chọn (`_chain_snaps`) nhưng nay về 0 chỉ được gắn vào tập tính biến động của nhóm dev khớp nhất và của
+  `dev` / `dev+bundle`, giúp không làm mất phần bán ra (như ví dev ngoài top 50 bán sạch).
+- Trạng thái mới `nghi_chuyen` ("nghi chuyển sang ví khác, không tính là xả") cho nhóm, `dev` và `dev+bundle`:
+  - Khi một ví trong tập về 0 và một ví mới ngoài tập nhận đúng cùng số dư thô (>= 0.05% supply, ghép duy nhất hai chiều,
+    và ví nhận phải qua bộ lọc ví thật `real_holder_view` — nếu ví nhận là pool/sàn/program thì vẫn tính là bán),
+    hệ thống theo dõi lô coin ở ví nhận với trần đơn điệu giảm (monotone cap: mỗi lần quét `cap = min(cap, số dư ví nhận)`,
+    nếu ví nhận bán bớt rồi mua lại thì trần không tăng lại; quy ước khi ví nhận mua thêm rồi bán một phần thì phần ví nhận
+    tự mua được coi là bán trước).
+  - Nếu bỏ phần nghi chuyển đó mà trạng thái không còn "đang xả", trạng thái đổi thành `nghi_chuyen` (không kích hoạt
+    nhánh Đỏ b2/b3). Nếu phần giảm thật còn lại vẫn đủ "đang xả" thì giữ `xa`. Nếu trạng thái vốn là `gom`/`yen` thì giữ nguyên.
+  - Chuỗi chuyển A -> B -> C được theo dõi như một lô; nếu quay về tập M thì đóng lô. Chuyển giữa hai ví cùng trong tập M
+    là chuyển nội bộ (không điều chỉnh, và ví nhận hiện thuộc M thì tính nội bộ cho cả cửa sổ).
+- Kết luận hành động với nghi chuyển ví đáng kể (nhóm >= 8% hoặc dev+bundle >= 5%, xét cả số dư hiện tại, lần trước và
+  ngay trước lúc chuyển):
+  - Hành động 🟢 Xanh bị hạ trần xuống 🟡 Vàng ("CHƯA NÊN VÀO"), giữ nguyên 🟡 Vàng và 🔴 Đỏ.
+  - Dòng hành động ghi rõ ví gửi -> ví nhận, tỷ lệ % và tình trạng còn lại (hoặc đã bán hết / đã quay về).
+  - Khi cả b2 và b3 cùng nổ trên cùng một tập biến động, giữ đủ 2 mã nhánh nội bộ nhưng gộp câu lý do hiển thị.
+- Hậu tố lưu ý ngắn gọn trên dòng Dev, Dev + bundle, dòng nhóm và console: tách rõ bán hết, nghi chuyển ra ngoài, và chuyển
+  nội bộ theo tập M của từng dòng; bỏ qua mức bụi (< 0.01% supply).
+- Câu "Số dư ví thường giảm ròng" ở KẾT LUẬN NHANH và cả hai nhánh Nhận định: dùng nhất quán ngưỡng vùng nhiễu `>= -0.15%`
+  để ghi rõ "giảm ròng ở khoảng mới nhất, cả cửa sổ không giảm" hoặc "..., cả cửa sổ chỉ giảm nhẹ trong vùng nhiễu".
+- Dòng Xu hướng, `_disp_pct` và `_move_str`: giá trị rất nhỏ khác 0 không hiện thành `-0.00%` / `+0.00%`, `-0.0` hiện `+0.00`.
+
 ## 1.4.7
 - KẾT LUẬN NHANH: lý do Vàng "không thấy cờ đỏ, nhưng số dư ví thường giảm ròng theo cả cửa sổ" dùng mức nhỏ nhất của cả cửa sổ và khoảng mới nhất.
   Khi cả cửa sổ không giảm mà chỉ khoảng mới nhất giảm, hoặc mức giảm chưa quá vùng nhiễu 0.15% supply, câu này nói sai

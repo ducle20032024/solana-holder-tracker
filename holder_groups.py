@@ -37,7 +37,10 @@ BUNDLE_TAGS = frozenset({"bundler", "sniper"})
 
 LEVEL_TEXT = {"do": "🔴 Đỏ", "vang": "🟡 Vàng", "xanh": "🟢 Chưa thấy cờ đỏ"}
 MSG_REF = "(tham khảo, không phải tín hiệu mua)"
-MOVE_TEXT = {"gom": "đang gom", "chuyen": "nghi nhận chuyển ví, không tính là gom", "xa": "đang xả", "yen": "gần như đứng yên", None: "chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so)"}
+MOVE_TEXT = {"gom": "đang gom", "chuyen": "nghi nhận chuyển ví, không tính là gom",
+             "nghi_chuyen": "nghi chuyển sang ví khác, không tính là xả", "xa": "đang xả", "yen": "gần như đứng yên",
+             None: "chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so)"}
+EXIT_DUST_PCT = 0.01   # v1.4.8: bỏ qua ví thoát / chuyển bụi (< 0.01% supply) khi ghi hậu tố lưu ý
 KIND_TEXT = {"dev": "nhóm dev/team", "bundle": "nhóm bundle/sniper (vào cùng lúc)", "funder": "nhóm cùng nguồn tiền"}
 TRACK_TEXT = {"tiem_nang": "có lịch sử lời", "chuyen_xa": "có dấu hiệu chuyên xả", "lo": "lịch sử lỗ",
               "trung_tinh": "lịch sử lẫn lộn", "chua_du": "chưa đủ dữ liệu"}
@@ -362,6 +365,21 @@ def funder_from_tx(tx, wallet):
 # ============================================================
 # 1. Ví thật
 # ============================================================
+def _is_real_holder_addr(w, ex, labels, info, program_owned=None):
+    """v1.4.8: kiểm tra một địa chỉ có qua đúng bộ lọc real_holder_view không (không cần quét toàn bộ holder)."""
+    if ht._is_pda(w):
+        return False
+    if w in ex:
+        return False
+    if w in labels:
+        return False
+    if (info.get(w) or {}).get("pool"):
+        return False
+    if program_owned and w in program_owned:
+        return False
+    return True
+
+
 def real_holder_view(snap, ex, labels, info, program_owned=None):
     """Trả về (danh sách ví thật [(ví, số dư thô)] lớn -> nhỏ, {lý do loại: số ví}).
     program_owned (v1.4.2, tuỳ chọn): địa chỉ mà tài khoản chủ sở hữu thuộc một chương trình (vault/escrow)."""
@@ -540,15 +558,8 @@ def split_dev_bundle(wallets, info, creators, dev_wallets, groups, bal, supply, 
     return dev, bundle
 
 
-def movement(members, snaps, supply, cfg):
-    """Đang gom / đang xả của một tập ví qua các ảnh chụp (cũ -> mới). CHỈ dùng ảnh chụp complete=True:
-    ví vắng trong ảnh chụp chưa đủ dữ liệu không được coi là 0. Không có cặp ảnh đủ -> status None ("chưa rõ").
-    Trả về {series_pct, net_pct (cả chuỗi), last_pct (khoảng mới nhất), status}."""
-    snaps = [x for x in snaps if x.get("complete") is True]
-    if len(snaps) < 2:
-        return {"series_pct": [], "net_pct": None, "last_pct": None, "status": None}
-    series = [sum(int(sn["holders"].get(w, 0)) for w in members) for sn in snaps]
-    pct = [ht.pct_of_supply(x, supply) for x in series]
+def _status_from_pct(pct, cfg):
+    """Tính trạng thái gom/xa/yen từ chuỗi % (đã có >= 2 điểm). Dùng chung cho movement() và bản điều chỉnh chuyển ví."""
     net, last = pct[-1] - pct[0], pct[-1] - pct[-2]
     th = cfg.group_move_pct
     status = "gom" if net >= th else ("xa" if net <= -th else "yen")
@@ -563,7 +574,20 @@ def movement(members, snaps, supply, cfg):
             status = "xa"
         elif last == 0:
             status = "yen"
-    return {"series_pct": pct, "net_pct": net, "last_pct": last, "status": status}
+    return status
+
+
+def movement(members, snaps, supply, cfg):
+    """Đang gom / đang xả của một tập ví qua các ảnh chụp (cũ -> mới). CHỈ dùng ảnh chụp complete=True:
+    ví vắng trong ảnh chụp chưa đủ dữ liệu không được coi là 0. Không có cặp ảnh đủ -> status None ("chưa rõ").
+    Trả về {series_pct, net_pct (cả chuỗi), last_pct (khoảng mới nhất), status}."""
+    snaps = [x for x in snaps if x.get("complete") is True]
+    if len(snaps) < 2:
+        return {"series_pct": [], "net_pct": None, "last_pct": None, "status": None}
+    series = [sum(int(sn["holders"].get(w, 0)) for w in members) for sn in snaps]
+    pct = [ht.pct_of_supply(x, supply) for x in series]
+    net, last = pct[-1] - pct[0], pct[-1] - pct[-2]
+    return {"series_pct": pct, "net_pct": net, "last_pct": last, "status": _status_from_pct(pct, cfg)}
 
 
 # ============================================================
@@ -974,15 +998,23 @@ def layers_text(g):
     nets = []
     w, last = tc.get("window"), tc.get("last")
     if w and w.get("net_pct") is not None:
-        nets.append(f"cả cửa sổ {_short_stamp(w['from'])} -> {_short_stamp(w['to'])}: {w['net_pct']:+.2f}%")
+        nets.append(f"cả cửa sổ {_short_stamp(w['from'])} -> {_short_stamp(w['to'])}: {_wording_pct(w['net_pct'])}%")
     if last and last.get("net_pct") is not None and (not w or last.get("from") != w.get("from")):
-        nets.append(f"khoảng mới nhất {_short_stamp(last['from'])} -> {_short_stamp(last['to'])}: {last['net_pct']:+.2f}%")
+        nets.append(f"khoảng mới nhất {_short_stamp(last['from'])} -> {_short_stamp(last['to'])}: "
+                    f"{_wording_pct(last['net_pct'])}%")
     if not parts and not nets:
         return ""
     a = "Nhóm/ví lớn đang gom: " + ("; ".join(parts) if parts else "không thấy")
     if nets:
         neg = any(ht.ord_net_down((x or {}).get("net_pct")) for x in (w, last))
-        a += ". Số dư ví thường " + ("giảm ròng" if neg else "không giảm ròng") + " (" + "; ".join(nets) + " supply)"
+        word = "giảm ròng" if neg else "không giảm ròng"
+        # v1.4.8: "giảm ròng" khi chỉ khoảng mới nhất giảm quá vùng nhiễu mà cả cửa sổ không giảm -> nói rõ khoảng nào
+        # (Punch 02/01: "Số dư ví thường giảm ròng (cả cửa sổ ...: +0.46%; khoảng mới nhất ...: -0.84%)").
+        if (neg and w and last and last.get("from") != w.get("from") and w.get("net_pct") is not None
+                and last.get("net_pct") is not None and w["net_pct"] >= -ht.ORD_NET_DEADZONE_PCT and ht.ord_net_down(last["net_pct"])):
+            word = ("giảm ròng ở khoảng mới nhất, cả cửa sổ không giảm" if w["net_pct"] >= 0
+                    else "giảm ròng ở khoảng mới nhất, cả cửa sổ chỉ giảm nhẹ trong vùng nhiễu")
+        a += ". Số dư ví thường " + word + " (" + "; ".join(nets) + " supply)"
     return a
 
 
@@ -1114,6 +1146,11 @@ def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, co
     # Ví dev nằm NGOÀI top-K vẫn phải được xét: ví tạo token, ví được ví tạo token nạp SOL, ví dev-tracer (còn giữ coin).
     extra = [c for c in creators if c in real_set] + sorted(
         w for w in real_set if w in dev_wallets or (info.get(w) or {}).get("funder") in creators)
+    # v1.4.8: ví dev/team NGOÀI top-K đã bán hết (về 0) không còn trong real_set lẫn top_prev, nên bị rơi khỏi nhóm
+    # dev/team và phần giảm của nó bị mất (Punch 02/01: 8BoN…uCjY, hạng #67 lần trước, bán sạch -0.33% supply,
+    # nhóm dev/team vẫn ghi "đang gom ... khoảng mới nhất +0.00%"). Các ví này được gom ở dưới (sau khi đã có nguồn
+    # nạp) từ mọi ảnh chụp ĐỦ trong cửa sổ so sánh, và CHỈ gắn vào nhóm / tập dev để tính biến động; danh sách
+    # `wallets` dùng để gom nhóm giữ nguyên như v1.4.7 (không đổi fanout, không nối nhóm).
     wallets = list(dict.fromkeys(top_now + top_prev + extra))
     creator_exited = [c for c in creators if cur.get("complete") is True and int(cur["holders"].get(c, 0) or 0) == 0]
 
@@ -1170,13 +1207,37 @@ def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, co
     groups = build_groups(wallets, info, creators, labels, dev_wallets, cfg, t0)
     bal_now = {w: int(cur["holders"].get(w, 0)) for w in wallets}
     dev, bundle = split_dev_bundle(wallets, info, creators, dev_wallets, groups, bal_now, supply, t0, cfg)
-    db = dev | bundle
     grouped = set().union(*[set(x["members"]) for x in groups]) if groups else set()
+
+    # v1.4.8: một cửa sổ S = _chain_snaps cho cả thoát ví dev/team, phát hiện chuyển ví, và tính biến động.
+    window_transfers = _window_transfers(snaps, exclusions, supply, cfg)
+    ex_snaps = set(ex)
+    for sn in snaps:
+        ex_snaps.update(sn.get("excluded_owners", []))
+    real_filter = lambda w: _is_real_holder_addr(w, ex_snaps, labels, info, program_owned)  # noqa: E731
+    valid_out_transfers = [t for t in window_transfers if real_filter(t["to"])]
+    exited_dev = _exited_dev_wallets(snaps, cur, ex, labels, info, program_owned, creators, dev_wallets, real_set)
+    # Ví đã nằm trong bất kỳ nhóm nào của v1.4.7 không gắn lại; ví dev ngoài nhóm vẫn có thể gắn vào nhóm dev khớp.
+    attach, unattached_exited = _attach_exited_to_dev_groups(
+        groups, [w for w in exited_dev if w not in grouped], info, creators, labels, snaps, valid_out_transfers)
+    dev_all_set = dev | set(exited_dev)
+    dev_mv_members = sorted(dev_all_set)
+    db = dev | bundle
+    db_mv_members = sorted(db | set(exited_dev))
 
     for gr in groups:
         gr["pct"] = ht.pct_of_supply(sum(bal_now.get(w, 0) for w in gr["members"]), supply)
         gr["holding"] = sum(1 for w in gr["members"] if bal_now.get(w, 0) > 0)
-        gr["move"] = movement(gr["members"], snaps, supply, cfg)
+        att = attach.get(id(gr), [])
+        if att:
+            gr["exited_attached"] = list(att)
+        mv_members = sorted(set(gr["members"]) | set(att))
+        gr["move"] = movement_with_transfers(
+            mv_members, snaps, supply, cfg, valid_out_transfers,
+            real_filter=real_filter,
+            set_kind=("dev_group" if gr["kind"] == "dev" else "group"),
+            dev_set=(dev_all_set if gr["kind"] == "dev" else None),
+        )
     groups.sort(key=lambda x: (-x["pct"], x["members"][0]))
     # v1.4.3: lịch sử GMGN được tra cho nhóm/ví ĐANG GOM trước, rồi mới tới các nhóm lớn nhất (thứ tự cũ).
     # Vẫn chung hạn mức TRACK_MAX_LOOKUPS.
@@ -1198,16 +1259,10 @@ def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, co
     # Ví thật trong top không thuộc nhóm nào (kể cả ví dev/bundle đứng riêng) đều được gắn nhãn.
     solo = [w for w in top_now if w not in grouped]
     solo_kind = {w: ("Ví bundle/sniper" if w in bundle else "Ví dev") for w in solo if w in db}
-    # v1.4.6 review: cùng cách ghép ví với analyze_trend; ví nhận nghi chuyển không tính là gom trong cả cửa sổ.
-    window_transfers = []
-    if len(snaps) >= 2:
-        tex = set(exclusions or ())
-        for sn in snaps:
-            tex.update(sn.get("excluded_owners", []))
-        window_transfers = ht.transfers_across_window(
-            ht.ordinary_view(snaps, tex, supply, cfg.suspect_pct), supply)
+    # v1.4.6/v1.4.8: dùng lại window_transfers đã tính một lần ở trên; ví nhận nghi chuyển không tính là gom.
     fa = analyze_flow({"groups": groups}, cfg, cur, flow, len(flow), solo, snaps, _lookup, local, dev_wallets,
-                      solo_kind, history=[sn for _, sn in entries], transfers=window_transfers)
+                      solo_kind, history=[sn for _, sn in entries], transfers=window_transfers,
+                      out_transfers=valid_out_transfers, real_filter=real_filter, dev_all_set=dev_all_set)
     # v1.4.3 r12: hai lần quét ĐỦ sát nhau (< CHAIN_MIN_GAP_HOURS) và chưa có cặp cách đủ xa -> gom/xả và tiềm năng
     # theo nhãn GMGN như lần quét đầu, không kết luận theo so sánh số dư của khoảng ngắn.
     sp_secs, sp = _short_pair_seconds(entries, cfg)
@@ -1268,12 +1323,19 @@ def analyze_groups(session, cfg, mint, symbol, entries, exclusions, creators, co
         "top10_real_pct": top_pct(real, 10, supply), "top_k": k,
         "topk_real_pct": top_pct(real, k, supply),
         "dev_count": sum(1 for w in dev if bal_now.get(w, 0) > 0), "dev_pct": pc(dev),
-        "dev_move": movement(sorted(dev), snaps, supply, cfg),
+        "dev_move": movement_with_transfers(
+            dev_mv_members, snaps, supply, cfg, valid_out_transfers,
+            real_filter=real_filter, set_kind="dev", dev_set=dev_all_set,
+            unattached_set=set(unattached_exited),
+        ),
         "bundle_count": sum(1 for w in bundle if bal_now.get(w, 0) > 0), "bundle_pct": pc(bundle),
         "bundle_move": movement(sorted(bundle), snaps, supply, cfg),
         "bundle_first_seconds": cfg.bundle_first_seconds, "bundle_min_hold_pct": cfg.bundle_min_hold_pct,
         "devbundle_count": sum(1 for w in db if bal_now.get(w, 0) > 0), "devbundle_pct": pc(db),
-        "devbundle_move": movement(sorted(db), snaps, supply, cfg),
+        "devbundle_move": movement_with_transfers(
+            db_mv_members, snaps, supply, cfg, valid_out_transfers,
+            real_filter=real_filter, set_kind="devbundle", dev_set=dev_all_set,
+        ),
         "independent_move": _independent_move(indep, snaps, supply, cfg, window_transfers),
         "creator_exited": len(creator_exited), "creator_count": len(creators),
         "groups": groups, "known_funders": known_funders, "helius_funder_lookups": helius_used,
@@ -1649,6 +1711,300 @@ def _missing_with_move(missing_txt, move_txt):
     return f"{missing_txt}, {move_txt}"
 
 
+
+def _window_transfers(snaps, exclusions, supply, cfg):
+    """Nghi chuyển ví (v1.4.6) trong cửa sổ so sánh; cùng cách tính như analyze_trend."""
+    if len(snaps) < 2:
+        return []
+    tex = set(exclusions or ())
+    for sn in snaps:
+        tex.update(sn.get("excluded_owners", []))
+    return ht.transfers_across_window(ht.ordinary_view(snaps, tex, supply, cfg.suspect_pct), supply)
+
+
+def _exited_dev_wallets(snaps, cur, ex, labels, info, program_owned, creators, dev_wallets, real_set):
+    """v1.4.8: ví dev/team (ví tạo token, ví được ví tạo token nạp SOL, ví dev-tracer — đúng định nghĩa split_dev_bundle)
+    còn giữ > 0 ở ít nhất một ảnh chụp ĐỦ trong cửa sổ được chọn S = _chain_snaps[:-1], nhưng ở ảnh hiện tại đã về 0
+    (hoặc vắng). Chỉ đọc tập ứng viên từ creators / dev_wallets / info đã gộp (không quét lại toàn bộ 30k holder).
+    Áp dụng cùng bộ lọc real_holder_view và loại trừ mọi excluded_owners trong S. Trả về list đã sắp xếp."""
+    snaps_c = [x for x in snaps if x.get("complete") is True]
+    if len(snaps_c) < 2 or cur.get("complete") is not True:
+        return []
+    ex_all = set(ex)
+    for sn in snaps_c:
+        ex_all.update(sn.get("excluded_owners", []))
+    cands = set(creators) | set(dev_wallets) | {
+        w for w, d in (info or {}).items()
+        if isinstance(d, dict) and d.get("funder") in creators
+    }
+    out = []
+    for w in cands:
+        if w in real_set:
+            continue
+        if int(cur["holders"].get(w, 0) or 0) > 0:
+            continue
+        if not _is_real_holder_addr(w, ex_all, labels, info, program_owned):
+            continue
+        if any(int(sn["holders"].get(w, 0) or 0) > 0 for sn in snaps_c[:-1]):
+            out.append(w)
+    return sorted(out)
+
+
+def _attach_exited_to_dev_groups(groups, exited, info, creators, labels, snaps, valid_transfers):
+    """v1.4.8: gắn mỗi ví dev/team đã thoát vào tối đa MỘT nhóm dev hiện có (kind=='dev'), chỉ để tính biến động.
+    Không dựng lại nhóm lịch sử, không gộp nhóm. Trả về (attach_map {id(gr): [w,...]}, unattached [w,...])."""
+    out = {}
+    unattached = []
+    dev_groups = [g for g in groups if g.get("kind") == "dev"]
+    if not exited:
+        return out, unattached
+    if not dev_groups:
+        return out, sorted(exited)
+
+    snaps_c = [x for x in snaps if x.get("complete") is True]
+    xfer_pairs = set()
+    for t in valid_transfers or ():
+        xfer_pairs.add((t["from"], t["to"]))
+        xfer_pairs.add((t["to"], t["from"]))
+
+    def _funder(x):
+        return (info.get(x) or {}).get("funder") or ""
+
+    def _funder_name(x):
+        return (info.get(x) or {}).get("funder_name") or ""
+
+    def _shared_funder_ok(a, b):
+        fa, fb = _funder(a), _funder(b)
+        if not fa or fa != fb:
+            return False
+        if _funder_name(a) or _funder_name(b):
+            return False
+        if fa in labels or fa in ht.KNOWN_PROGRAM_IDS:
+            return False
+        return True
+
+    for w in sorted(exited):
+        fw = _funder(w)
+        cw = set()
+        if w in creators:
+            cw.add(w)
+        if fw and fw in creators:
+            cw.add(fw)
+
+        cands = []
+        for gr in dev_groups:
+            matched = []
+            for m in gr["members"]:
+                if m == w:
+                    continue
+                if cw:
+                    fm = _funder(m)
+                    if m in cw or (fm and fm in cw):
+                        matched.append(m)
+                else:
+                    # Ví chỉ thuộc dev-tracer: cần liên kết rõ ràng trong dữ liệu hiện tại
+                    fm = _funder(m)
+                    if fm == w or fw == m or _shared_funder_ok(w, m) or (w, m) in xfer_pairs:
+                        matched.append(m)
+            if not matched:
+                continue
+            # Tie-breaker (2): ảnh chụp được chọn gần nhất mà cả w và ít nhất 1 ví matched cùng còn giữ > 0
+            recent_idx = -1
+            for idx in range(len(snaps_c) - 1, -1, -1):
+                hs = snaps_c[idx]["holders"]
+                if int(hs.get(w, 0) or 0) > 0 and any(int(hs.get(m, 0) or 0) > 0 for m in matched):
+                    recent_idx = idx
+                    break
+            cands.append((len(matched), recent_idx, min(gr["members"]), gr))
+
+        if not cands:
+            unattached.append(w)
+            continue
+        cands.sort(key=lambda x: (-x[0], -x[1], x[2]))
+        best = cands[0][3]
+        out.setdefault(id(best), []).append(w)
+    return out, unattached
+
+
+def movement_with_transfers(members, snaps, supply, cfg, transfers, real_filter=None, blocked_receivers=None,
+                            set_kind="group", dev_set=None, unattached_set=None):
+    """v1.4.8: hàm dùng chung tính biến động cho mọi nhóm và dev_move / devbundle_move.
+    - Theo dõi lô (lot) nghi chuyển ra ngoài M theo thứ tự thời gian với cap đơn điệu giảm (monotone cap):
+      tại mỗi ảnh chụp cap = min(cap, bal_receiver), không bao giờ tăng lại nếu ví nhận bán rồi mua lại.
+      Quy ước: khi ví nhận mua thêm rồi bán một phần, coi như phần mua thêm của ví nhận được bán trước.
+    - Chỉ đổi trạng thái từ 'xa' sang 'nghi_chuyen' khi chuỗi điều chỉnh không còn 'xa'.
+    - Chuỗi hiển thị (series_pct, net_pct, last_pct) luôn là số dư thật của M."""
+    mv = movement(members, snaps, supply, cfg)
+    snaps_c = [x for x in snaps if x.get("complete") is True]
+    mset = set(members)
+    if len(snaps_c) < 2 or mv["status"] is None:
+        return dict(mv, mv_members=sorted(mset))
+
+    # Khử trùng lặp theo (index, from, to) và sắp thứ tự xác định
+    seen = set()
+    clean_ts = []
+    for t in transfers or ():
+        idx = int(t.get("index", -1))
+        if idx < 1 or idx >= len(snaps_c):
+            continue
+        key = (idx, t["from"], t["to"])
+        if key in seen:
+            continue
+        seen.add(key)
+        clean_ts.append(t)
+    clean_ts.sort(key=lambda t: (int(t["index"]), t["from"], t["to"]))
+    by_idx = {}
+    for t in clean_ts:
+        by_idx.setdefault(int(t["index"]), []).append(t)
+
+    real_series_raw = [sum(int(sn["holders"].get(w, 0) or 0) for w in mset) for sn in snaps_c]
+    adj_series_raw = [real_series_raw[0]]
+    lots = []
+    internal_transfers = []
+    blocked = set(blocked_receivers or ())
+
+    for i in range(1, len(snaps_c)):
+        for t in by_idx.get(i, ()):
+            frm, to, raw = t["from"], t["to"], int(t["raw"])
+            # Tìm lô đang mở có cur_wallet == frm (chuỗi chuyển A -> B -> C hoặc quay về M)
+            moved = None
+            for lot in lots:
+                if not lot["closed"] and lot["cur_wallet"] == frm:
+                    moved = lot
+                    break
+            if moved is not None:
+                if to in mset:
+                    moved["hops"].append(to)
+                    moved["returned"] = True
+                    moved["closed"] = True
+                    moved["cap_raw"] = 0
+                elif to in blocked:
+                    moved["closed"] = True
+                    moved["cap_raw"] = 0
+                else:
+                    moved["hops"].append(to)
+                    moved["cur_wallet"] = to
+                    moved["cap_raw"] = min(moved["cap_raw"], raw)
+            elif frm in mset and to not in mset:
+                if to not in blocked:
+                    lots.append({
+                        "orig_from": frm,
+                        "orig_to": to,
+                        "hops": [frm, to],
+                        "cur_wallet": to,
+                        "orig_raw": raw,
+                        "orig_pct": float(t.get("pct") or ht.pct_of_supply(raw, supply)),
+                        "cap_raw": raw,
+                        "start_index": i,
+                        "pre_hold_pct": mv["series_pct"][i - 1],
+                        "returned": False,
+                        "closed": False,
+                    })
+            elif frm in mset and to in mset:
+                internal_transfers.append({
+                    "from": frm, "to": to, "raw": raw,
+                    "pct": float(t.get("pct") or ht.pct_of_supply(raw, supply)),
+                    "index": i,
+                })
+
+        add_raw = 0
+        hs_i = snaps_c[i]["holders"]
+        for lot in lots:
+            if lot["closed"]:
+                continue
+            w = lot["cur_wallet"]
+            if real_filter is not None and not real_filter(w):
+                bal = 0
+            else:
+                bal = max(0, int(hs_i.get(w, 0) or 0))
+            lot["cap_raw"] = min(lot["cap_raw"], bal)
+            add_raw += lot["cap_raw"]
+            if lot["cap_raw"] <= 0:
+                lot["closed"] = True
+        adj_series_raw.append(real_series_raw[i] + add_raw)
+
+    final_status = mv["status"]
+    if mv["status"] == "xa" and lots:
+        adj_pct = [ht.pct_of_supply(x, supply) for x in adj_series_raw]
+        if _status_from_pct(adj_pct, cfg) != "xa":
+            final_status = "nghi_chuyen"
+
+    suspected_transfers = [{
+        "from": lot["orig_from"],
+        "to": lot["cur_wallet"],
+        "orig_to": lot["orig_to"],
+        "hops": list(lot["hops"]),
+        "pct": lot["orig_pct"],
+        "orig_pct": lot["orig_pct"],
+        "rem_pct": 0.0 if lot["returned"] else ht.pct_of_supply(lot["cap_raw"], supply),
+        "returned": lot["returned"],
+        "index": lot["start_index"],
+        "pre_hold_pct": lot["pre_hold_pct"],
+    } for lot in lots]
+
+    # Sự kiện ở khoảng mới nhất (S[-2] -> S[-1]) và các chuyển ví sớm hơn trong cửa sổ cho hậu tố (§d)
+    last_idx = len(snaps_c) - 1
+    latest_ext_by_from = {st["from"]: st for st in suspected_transfers if st["index"] == last_idx}
+    latest_int_by_from = {it["from"]: it for it in internal_transfers if it["index"] == last_idx}
+    latest_events = []
+    listed_ext_from = set()
+
+    if dev_set:
+        prev_h = snaps_c[-2]["holders"]
+        cur_h = snaps_c[-1]["holders"]
+        for w in sorted(mset & set(dev_set)):
+            pv = int(prev_h.get(w, 0) or 0)
+            cv = int(cur_h.get(w, 0) or 0)
+            if pv <= 0 or cv > 0:
+                continue
+            pp = ht.pct_of_supply(pv, supply)
+            if pp < EXIT_DUST_PCT:
+                continue
+            if w in latest_ext_by_from:
+                st = latest_ext_by_from[w]
+                listed_ext_from.add(w)
+                latest_events.append({
+                    "kind": "ext_transfer", "wallet": w, "hops": st["hops"],
+                    "pct": st["orig_pct"], "rem_pct": st["rem_pct"], "returned": st["returned"],
+                })
+            elif w in latest_int_by_from:
+                it = latest_int_by_from[w]
+                latest_events.append({
+                    "kind": "int_transfer", "wallet": w, "to": it["to"], "pct": it["pct"],
+                })
+            else:
+                latest_events.append({
+                    "kind": "sale", "wallet": w, "pct": pp,
+                    "unattached": bool(unattached_set and w in unattached_set and set_kind == "dev"),
+                })
+
+    # Với các nhóm khác (bundle/funder) hoặc ví không phải dev có nghi chuyển ra ngoài ở khoảng mới nhất
+    for st in suspected_transfers:
+        if st["index"] == last_idx and st["from"] not in listed_ext_from and st["orig_pct"] >= EXIT_DUST_PCT:
+            latest_events.append({
+                "kind": "ext_transfer", "wallet": st["from"], "hops": st["hops"],
+                "pct": st["orig_pct"], "rem_pct": st["rem_pct"], "returned": st["returned"],
+            })
+    latest_events.sort(key=lambda e: (-e["pct"], e["wallet"]))
+
+    earlier_transfers = [
+        st for st in suspected_transfers
+        if st["index"] < last_idx and st["orig_pct"] >= EXIT_DUST_PCT
+    ]
+    earlier_transfers.sort(key=lambda e: (-e["orig_pct"], e["from"]))
+
+    res = dict(mv, status=final_status, mv_members=sorted(mset), set_kind=set_kind)
+    if suspected_transfers:
+        res["suspected_transfers"] = suspected_transfers
+    if internal_transfers:
+        res["internal_transfers"] = internal_transfers
+    if latest_events:
+        res["latest_events"] = latest_events
+    if earlier_transfers:
+        res["earlier_transfers"] = earlier_transfers
+    return res
+
+
 def _independent_move(indep, snaps, supply, cfg, transfers):
     """Biến động ví độc lập; phần tăng do nghi nhận chuyển không được coi là gom. Không đổi nhánh đang xả."""
     mv = movement(indep, snaps, supply, cfg)
@@ -1668,8 +2024,11 @@ def _independent_move(indep, snaps, supply, cfg, transfers):
     return dict(mv, status="chuyen")
 
 
-def _trimmed_transfer_entity(e, remaining, cfg, snaps, supply, flow, bal_now):
-    """Nhóm chỉ còn các ví không nghi nhận chuyển, dùng để tính bên gom."""
+def _trimmed_transfer_entity(e, remaining, cfg, snaps, supply, flow, bal_now, excluded=None,
+                             out_transfers=None, real_filter=None, dev_all_set=None):
+    """Nhóm chỉ còn các ví không nghi nhận chuyển, dùng để tính bên gom.
+    v1.4.8: vẫn giữ các ví dev đã thoát gắn vào nhóm và dùng hàm movement_with_transfers (không cộng lại số dư
+    của ví nhận vừa bị cắt ra khỏi nhóm mẹ)."""
     tot, cov = sum_flow(remaining, flow)
     lab = flow_label(tot) if tot else None
     if lab is not None:
@@ -1677,13 +2036,22 @@ def _trimmed_transfer_entity(e, remaining, cfg, snaps, supply, flow, bal_now):
     if tot and cov < len(remaining):
         lab = dict(lab or {}, code="chua_du_nhom", text=f"GMGN chỉ có {cov}/{len(remaining)} ví: chưa đủ dữ liệu",
                    partial_code=(lab or {}).get("code"), start=(tot or {}).get("start"), sold_pct=None)
+    att = e.get("exited_attached") or []
+    mv_members = sorted(set(remaining) | set(att))
+    is_dev_grp = e.get("group_kind") == "dev"
+    mv = movement_with_transfers(
+        mv_members, snaps, supply, cfg, out_transfers or (),
+        real_filter=real_filter, blocked_receivers=set(excluded or ()),
+        set_kind=("dev_group" if is_dev_grp else "group"),
+        dev_set=(dev_all_set if is_dev_grp else None),
+    )
     return dict(e, members=list(remaining), pct=ht.pct_of_supply(sum(bal_now.get(w, 0) for w in remaining), supply),
-                move=movement(remaining, snaps, supply, cfg), flow=lab, cov=cov, size=len(remaining),
+                move=mv, flow=lab, cov=cov, size=len(remaining),
                 name=e["name"] + " [bỏ ví nghi nhận chuyển]")
 
 
 def analyze_flow(g, cfg, cur, flow, n_rows, indep, snaps, stats_lookup, local, dev_wallets, solo_kind=None,
-                 history=None, transfers=None):
+                 history=None, transfers=None, out_transfers=None, real_filter=None, dev_all_set=None):
     """Gắn nhãn GMGN cho nhóm và ví độc lập, chọn nhóm đang gom, đánh giá tiềm năng, tạo 3 dòng tóm tắt.
     Chỉ để tham khảo: KHÔNG đổi kết luận Đỏ/Vàng/Xanh."""
     bal_now = {w: int(v) for w, v in cur["holders"].items()}
@@ -1702,7 +2070,9 @@ def analyze_flow(g, cfg, cur, flow, n_rows, indep, snaps, stats_lookup, local, d
                        "chưa đủ để gắn nhãn nhóm", partial_code=(lab or {}).get("code"),
                        start=(tot or {}).get("start"), sold_pct=None)
         gr["flow"], gr["flow_cov"] = lab, cov
-        ents.append({"kind": "group", "idx": i, "members": gr["members"], "pct": gr["pct"],
+        ents.append({"kind": "group", "idx": i, "group_kind": gr["kind"],
+                     "exited_attached": list(gr.get("exited_attached") or ()),
+                     "members": gr["members"], "pct": gr["pct"],
                      "move": gr["move"], "flow": lab, "cov": cov, "size": len(gr["members"]),
                      "name": f"{KIND_TEXT[gr['kind']].capitalize()} {len(gr['members'])} ví"
                              f" ({', '.join(short(w) for w in gr['members'][:3])}"
@@ -1732,7 +2102,9 @@ def analyze_flow(g, cfg, cur, flow, n_rows, indep, snaps, stats_lookup, local, d
             if not excluded:
                 continue
             remaining = [w for w in e["members"] if w not in destinations] if e["kind"] == "group" else []
-            trimmed = (_trimmed_transfer_entity(e, remaining, cfg, snaps, supply, flow, bal_now)
+            trimmed = (_trimmed_transfer_entity(e, remaining, cfg, snaps, supply, flow, bal_now,
+                                                excluded=excluded, out_transfers=out_transfers,
+                                                real_filter=real_filter, dev_all_set=dev_all_set)
                        if remaining else None)
             original = dict(e, transfer_excluded=excluded)
             if trimmed is not None:
@@ -2076,7 +2448,8 @@ def summary3_lines(g):
                 continue
             if fa["has_pair"]:
                 k = {"gom": "đang gom", "xa": "đang xả", "yen": "đứng yên",
-                     "chuyen": "nghi nhận chuyển ví"}.get(e["move"]["status"], "chưa rõ")
+                     "chuyen": "nghi nhận chuyển ví",
+                     "nghi_chuyen": "nghi chuyển sang ví khác"}.get(e["move"]["status"], "chưa rõ")
             else:
                 k = FLOW_TEXT[(e["flow"] or {}).get("code") or "chua_ro"]
             cnt[k] = cnt.get(k, 0) + 1
@@ -2111,20 +2484,73 @@ def summary3_lines(g):
 # ============================================================
 # Xuất báo cáo
 # ============================================================
+def _hops_str(hops):
+    return " → ".join(short(w) for w in hops)
+
+
+def _move_suffix(m):
+    """v1.4.8: hậu tố ngắn gọn cho ví dev/team thoát ở khoảng mới nhất (bán / nghi chuyển ngoài / chuyển nội bộ)
+    và các giao dịch nghi chuyển sớm hơn trong cửa sổ. Mỗi dòng xét theo tập biến động M của riêng dòng đó."""
+    if not isinstance(m, dict):
+        return ""
+    parts = []
+    latest = m.get("latest_events") or []
+    scope = {"dev": "dev", "devbundle": "dev+bundle"}.get(m.get("set_kind"), "nhóm")
+    if len(latest) == 1:
+        ev = latest[0]
+        if ev["kind"] == "sale":
+            unatt = ", chưa gắn nhóm" if ev.get("unattached") else ""
+            parts.append(f"lưu ý mới nhất: ví dev {short(ev['wallet'])} bán hết (-{ev['pct']:.2f}%{unatt})")
+        elif ev["kind"] == "ext_transfer":
+            parts.append(f"lưu ý mới nhất: nghi chuyển {_hops_str(ev['hops'])} ({ev['pct']:.2f}%)")
+        elif ev["kind"] == "int_transfer":
+            parts.append(f"lưu ý mới nhất: chuyển nội bộ {scope} {short(ev['wallet'])} → {short(ev['to'])} ({ev['pct']:.2f}%)")
+    elif len(latest) > 1:
+        items = []
+        for ev in latest[:3]:
+            if ev["kind"] == "sale":
+                unatt = ", chưa gắn nhóm" if ev.get("unattached") else ""
+                items.append(f"bán hết {short(ev['wallet'])} (-{ev['pct']:.2f}%{unatt})")
+            elif ev["kind"] == "ext_transfer":
+                items.append(f"nghi chuyển {_hops_str(ev['hops'])} ({ev['pct']:.2f}%)")
+            elif ev["kind"] == "int_transfer":
+                items.append(f"chuyển nội bộ {scope} {short(ev['wallet'])} → {short(ev['to'])} ({ev['pct']:.2f}%)")
+        more = f" (+{len(latest) - 3} ví khác)" if len(latest) > 3 else ""
+        parts.append("lưu ý mới nhất: " + ", ".join(items) + more)
+
+    earlier = m.get("earlier_transfers") or []
+    if earlier:
+        e_items = []
+        for st in earlier[:3]:
+            state = ""
+            if st.get("returned"):
+                state = ", đã quay về"
+            elif st.get("rem_pct", st["orig_pct"]) <= 0.0001:
+                state = ", ví nhận đã bán hết"
+            elif st.get("rem_pct", st["orig_pct"]) < st["orig_pct"] - 0.005:
+                state = f", ví nhận còn {st['rem_pct']:.2f}%"
+            e_items.append(f"{_hops_str(st['hops'])} ({st['orig_pct']:.2f}%{state})")
+        more = f" (+{len(earlier) - 3} lượt khác)" if len(earlier) > 3 else ""
+        parts.append("trong cửa sổ nghi chuyển: " + ", ".join(e_items) + more)
+    return ("; " + "; ".join(parts)) if parts else ""
+
+
 def _move_str(m, short_pair=False, short_secs=None, short_gap=2.0):
     if not m or m.get("status") is None:
         return "chưa rõ (chưa có cặp lần quét ĐỦ dữ liệu để so)"
     n = len(m["series_pct"])
     # r12: "đang gom"/"đang xả" tính theo cả chuỗi; nếu khoảng mới nhất đi ngược chiều thì nói rõ.
-    whole = f"{m['net_pct']:+.2f}% qua {n} lần quét"
+    whole = f"{_wording_pct(m['net_pct'])}% qua {n} lần quét"
     if n >= 3 and ((m["status"] == "gom" and m["last_pct"] < 0) or (m["status"] == "xa" and m["last_pct"] > 0)):
         whole = "tính qua cả chuỗi: " + whole
+    sfx = _move_suffix(m)
     if short_pair:
         # r13: hai lần quét sát nhau -> không ghi "gần như đứng yên"/"đang gom"/"đang xả" như kết luận theo số dư.
         when = f"hai lần quét chỉ cách {ht.format_gap(short_secs)}" if short_secs is not None else "hai lần quét quá sát nhau"
-        return (f"chưa xét biến động số dư ({when}, chưa đủ {short_gap:g} giờ để kết luận gom hay xả; "
+        base = (f"chưa xét biến động số dư ({when}, chưa đủ {short_gap:g} giờ để kết luận gom hay xả; "
                 f"số dư đổi {ht.fmt_signed_pct_change(m['net_pct'], 2)}% qua {n} lần quét)")
-    s = f"{MOVE_TEXT[m['status']]} ({whole}, khoảng mới nhất {m['last_pct']:+.2f}%)"
+        return f"{base}{sfx} (chỉ ghi nhận số liệu, chưa kết luận gom/xả)" if sfx else base
+    s = f"{MOVE_TEXT[m['status']]} ({whole}, khoảng mới nhất {_wording_pct(m['last_pct'])}%){sfx}"
     return s
 
 
@@ -2230,4 +2656,7 @@ def console_lines(g):
     out.append(f"Top 10 ví thật {g['top10_real_pct']:.1f}% (đã loại {g['removed_total']} ví) | {dev} | "
                f"{bundle} | "
                f"{ngrp}")
+    dev_sfx = _move_suffix(g.get("dev_move")) or _move_suffix(g.get("devbundle_move"))
+    if dev_sfx:
+        out.append("Lưu ý dev/chuyển ví: " + dev_sfx.lstrip("; "))
     return out

@@ -20,7 +20,7 @@ from test_v144 import _accum_ent, _base_item, _snap, _w
 
 
 def test_version_is_146():
-    assert ht.VERSION == "1.4.7"
+    assert ht.VERSION == "1.4.8"
 
 
 # ---------- gom threshold ----------

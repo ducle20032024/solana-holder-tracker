@@ -30,7 +30,7 @@ def _first(risk="do", complete=True, reason=None):
 
 # ---------- version ----------
 def test_version_is_145():
-    assert ht.VERSION == "1.4.7"
+    assert ht.VERSION == "1.4.8"
 
 
 # ---------- Mục 1: rủi ro Đỏ ----------

@@ -29,7 +29,7 @@ def _verdict(cfg, window_net, last_net):
 
 
 def test_version_is_147():
-    assert ht.VERSION == "1.4.7"
+    assert ht.VERSION == "1.4.8"
 
 
 def test_baton_window_up_latest_noise_drop_not_called_window_drop(cfg):
